@@ -125,24 +125,26 @@ import resource, sys
 import polars as pl
 from dbt.adapters.polars.catalogs.formats.delta import DeltaFormat
 uri, start, rows = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-force_merge = sys.argv[4] == "1"
-if force_merge:
+mode = sys.argv[4]
+if mode == "merge":
     DeltaFormat._append_if_all_new = staticmethod(lambda *a: False)
 df = pl.DataFrame({
     "id": pl.int_range(start, start + rows, eager=True),
     "file": pl.repeat("new", rows, eager=True),
     "value": pl.int_range(0, rows, eager=True) * 3,
 })
-before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-DeltaFormat.merge(uri, df, ["id"], None, None, False)
-print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before)
+if mode != "none":
+    DeltaFormat.merge(uri, df, ["id"], None, None, False)
+print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 """
 
 _TARGET_ROWS = 30_000_000
 _BATCH_ROWS = 3_000_000
 
 
-def _peak_kb(uri: str, start: int, force_merge: bool) -> int:
+def _peak_kb(uri: str, start: int, mode: str) -> int:
+    """Peak RSS of a fresh process that builds the batch and merges it ("merge":
+    delta-rs' merge, "auto": as DeltaFormat.merge decides, "none": no merge)."""
     out = subprocess.run(
         [
             sys.executable,
@@ -151,7 +153,7 @@ def _peak_kb(uri: str, start: int, force_merge: bool) -> int:
             uri,
             str(start),
             str(_BATCH_ROWS),
-            str(int(force_merge)),
+            mode,
         ],
         capture_output=True,
         text=True,
@@ -176,10 +178,14 @@ def test_a_new_batch_into_a_large_table_takes_less_memory_than_the_merge(tmp_pat
         target.write_delta(uri, delta_write_options={"target_file_size": 64 * 2**20})
     del target
 
-    merge_kb = _peak_kb(merged, _TARGET_ROWS, force_merge=True)
-    append_kb = _peak_kb(appended, _TARGET_ROWS, force_merge=False)
+    base_kb = _peak_kb(merged, _TARGET_ROWS, "none")
+    merge_kb = _peak_kb(merged, _TARGET_ROWS, "merge") - base_kb
+    append_kb = _peak_kb(appended, _TARGET_ROWS, "auto") - base_kb
 
-    print(f"peak growth: merge {merge_kb // 1024} MB, append {append_kb // 1024} MB")
+    print(
+        f"peak over {base_kb // 1024} MB: merge {merge_kb // 1024} MB, "
+        f"append {append_kb // 1024} MB"
+    )
     assert _last_operation(merged) == "MERGE"
     assert _last_operation(appended) == "WRITE"
     assert pl.scan_delta(appended).select(pl.len()).collect().item() == (
