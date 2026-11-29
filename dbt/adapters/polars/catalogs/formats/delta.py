@@ -173,8 +173,8 @@ class DeltaFormat:
         delta-rs' merge holds the whole source in memory a second time; an append of
         rows whose keys are all new gives the same table. The check and the append are
         pinned to one table version, and the append commits with no retry, so a
-        concurrent commit makes it fail and the caller merges as usual. Returns whether
-        the rows were appended.
+        concurrent commit makes it fail and the caller merges as usual, as it does when
+        the append cannot be written. Returns whether the rows were appended.
         """
         pinned = DeltaTable(uri, storage_options=storage_options)
         version = pinned.version()
@@ -195,6 +195,10 @@ class DeltaFormat:
         try:
             df.write_delta(pinned, mode="append", delta_write_options=options)
         except CommitFailedError:
+            return False  # a concurrent commit: the merge decides
+        except Exception:  # noqa: BLE001 - nothing was committed; the merge decides
+            # The append is refused where the merge is not, e.g. a source missing a
+            # table column (the merge fills it with nulls) or a column of nulls.
             return False
         return True
 

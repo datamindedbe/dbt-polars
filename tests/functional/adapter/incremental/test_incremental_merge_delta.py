@@ -64,7 +64,7 @@ class TestIncrementalMergeDelta(PolarsTestMixin):
         for f in ("f1", "f2", "f3"):
             _batch(f, 100_000, "v0").write_parquet(source)
             run_dbt(["run"])
-        assert _operations(uri)[-3:] == ["MERGE", "MERGE", "MERGE"]
+        assert _operations(uri)[-3:] == ["WRITE", "WRITE", "WRITE"]
 
         # f2 again, corrected, plus a new file: a merge.
         pl.concat([_batch("f2", 100_000, "v1"), _batch("f4", 10, "v0")]).write_parquet(
@@ -84,8 +84,8 @@ class TestIncrementalMergeDelta(PolarsTestMixin):
 
 # ---- memory -----------------------------------------------------------------------
 
-# 20M new rows merged into a small table. With streamed_exec=False delta-rs reuses
-# the collected source: CI measured 0.7-1.3 GB; the bound catches a second copy.
+# 20M new rows merged into a small table: committed as an append. The bound catches
+# a second copy of the source.
 _BIG_ROWS = 20_000_000
 _MEMORY_THRESHOLD_BYTES = int(1.75 * 1024**3)
 
@@ -140,7 +140,7 @@ class TestIncrementalMergeDeltaMemory(PolarsTestMixin):
 
         grown = _peak_delta(lambda: run_dbt(["run"]))
 
-        assert _operations(uri)[-1] == "MERGE"
+        assert _operations(uri)[-1] == "WRITE"
         assert pl.scan_delta(uri).select(pl.len()).collect().item() == _BIG_ROWS + 10
         assert grown < _MEMORY_THRESHOLD_BYTES, (
             f"peak memory grew {grown // 2**20} MB, over "

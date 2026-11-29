@@ -34,7 +34,7 @@ def _new(**overrides) -> pl.DataFrame:
             "value": ["c", None],
             "amount": pl.Series([Decimal("3.00"), None], dtype=pl.Decimal(18, 2)),
             "ts": [datetime(2026, 1, 3), None],
-            "tags": [[], None],
+            "tags": pl.Series([[], None], dtype=pl.List(pl.String)),
             "nested": [{"k": 3}, None],
         }
     )
@@ -56,10 +56,16 @@ CASES = {
     "null keys": lambda: _new(id=pl.lit(None, dtype=pl.Int64)),
     "string view value": lambda: _new(value=pl.col("value").cast(pl.String)),
     "no rows": lambda: _new().clear(),
+    "a column of nulls": lambda: _new(value=pl.lit(None)),
+    "a list of nulls": lambda: _new(tags=pl.Series([[], None])),
 }
 
 
 _MESSAGES: dict[str, str] = {}
+
+
+# Sources the append refuses, so the merge writes them.
+FALLBACK = {"a column missing", "a column of nulls", "a list of nulls"}
 
 
 def _outcome(uri: str, df: pl.DataFrame, evolve: bool):
@@ -100,4 +106,5 @@ def test_append_matches_the_merge(
     assert actual == expected, (_MESSAGES.get(merged), _MESSAGES.get(appended))
     if expected[0] == "ok" and source.height:
         assert _last_operation(merged) == "MERGE"
-        assert _last_operation(appended) == "WRITE"
+        # What the append cannot write goes to the merge.
+        assert _last_operation(appended) == ("MERGE" if case in FALLBACK else "WRITE")
