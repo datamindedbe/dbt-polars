@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from deltalake import DeltaTable
+from deltalake import CommitProperties, DeltaTable
+from deltalake.exceptions import CommitFailedError
 
 import polars as pl
 from dbt.adapters.polars.catalogs.baseCatalog import get_write_options
@@ -140,6 +141,10 @@ class DeltaFormat:
         )
         if incremental_predicates:
             predicate += " AND " + " AND ".join(incremental_predicates)
+        if DeltaFormat._append_if_all_new(
+            str(path), df, keys, allow_schema_evolution, storage_options
+        ):
+            return
         dt = DeltaTable(str(path), storage_options=storage_options)
         (
             dt.merge(
@@ -154,6 +159,44 @@ class DeltaFormat:
             .when_not_matched_insert_all()
             .execute()
         )
+
+    @staticmethod
+    def _append_if_all_new(
+        uri: str,
+        df: pl.DataFrame,
+        keys: list[str],
+        allow_schema_evolution: bool,
+        storage_options: dict[str, str] | None,
+    ) -> bool:
+        """When no source key is in the table, append the rows instead of merging.
+
+        delta-rs' merge holds the whole source in memory a second time; an append of
+        rows whose keys are all new gives the same table. The check and the append are
+        pinned to one table version, and the append commits with no retry, so a
+        concurrent commit makes it fail and the caller merges as usual. Returns whether
+        the rows were appended.
+        """
+        pinned = DeltaTable(uri, storage_options=storage_options)
+        version = pinned.version()
+        matched = (
+            pl.scan_delta(uri, version=version, storage_options=storage_options)
+            .select(keys)
+            .join(df.lazy().select(keys), on=keys, how="semi")
+            .limit(1)
+            .collect(engine="streaming")
+        )
+        if matched.height:
+            return False
+        options: dict = {
+            "commit_properties": CommitProperties(max_commit_retries=0),
+        }
+        if allow_schema_evolution:
+            options["schema_mode"] = "merge"
+        try:
+            df.write_delta(pinned, mode="append", delta_write_options=options)
+        except CommitFailedError:
+            return False
+        return True
 
     @staticmethod
     def delete_matched(
