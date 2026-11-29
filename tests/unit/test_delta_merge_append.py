@@ -121,7 +121,8 @@ def test_append_matches_the_merge(
 # ---- memory -----------------------------------------------------------------------
 
 _MEASURE = """
-import resource, sys
+import sys
+from pathlib import Path
 import polars as pl
 from dbt.adapters.polars.catalogs.formats.delta import DeltaFormat
 uri, start, rows = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -135,7 +136,9 @@ df = pl.DataFrame({
 })
 if mode != "none":
     DeltaFormat.merge(uri, df, ["id"], None, None, False)
-print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+# VmHWM, the peak RSS of this process (ru_maxrss carries the parent's across exec).
+status = Path("/proc/self/status").read_text().splitlines()
+print(next(int(line.split()[1]) for line in status if line.startswith("VmHWM:")))
 """
 
 _TARGET_ROWS = 30_000_000
@@ -162,7 +165,7 @@ def _peak_kb(uri: str, start: int, mode: str) -> int:
     return int(out.stdout.strip().splitlines()[-1])
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="ru_maxrss in KB on Linux")
+@pytest.mark.skipif(sys.platform != "linux", reason="VmHWM from /proc")
 def test_a_new_batch_into_a_large_table_takes_less_memory_than_the_merge(tmp_path):
     """3M new rows into a 30M-row table, each way in a fresh process: the append
     grows peak memory by well under what delta-rs' merge does."""
