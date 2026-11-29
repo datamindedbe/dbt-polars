@@ -3,6 +3,7 @@
 Without `max_spill_size` delta-rs' merge has no memory pool and does not spill, so a
 large batch can take the process past its memory (#68)."""
 
+import functools
 from pathlib import Path
 
 import polars as pl
@@ -27,6 +28,7 @@ def merge_kwargs(monkeypatch) -> dict:
     seen: dict = {}
     real = DeltaTable.merge
 
+    @functools.wraps(real)  # keeps the signature get_write_options reads
     def spy(self, *args, **kwargs):
         seen.update(kwargs)
         return real(self, *args, **kwargs)
