@@ -61,12 +61,23 @@ def test_no_write_options_leaves_delta_rs_defaults(table, merge_kwargs, method):
     assert merge_kwargs["streamed_exec"] is False
 
 
+@pytest.mark.parametrize("method", ["merge", "delete_matched"])
+def test_write_options_override_streamed_exec(table, merge_kwargs, method):
+    config = {"write_options": {"streamed_exec": True}}
+    df = pl.DataFrame({"id": [2], "value": ["B"]})
+    if method == "merge":
+        DeltaFormat.merge(table, df, ["id"], None, None, False, model_config=config)
+    else:
+        DeltaFormat.delete_matched(table, df, ["id"], None, model_config=config)
+
+    assert merge_kwargs["streamed_exec"] is True
+
+
 def test_write_options_do_not_override_the_adapters_merge_arguments(
     table, merge_kwargs
 ):
     config = {
         "write_options": {
-            "streamed_exec": True,
             "merge_schema": True,
             "source_alias": "x",
             "partition_by": ["value"],  # a write option delta-rs' merge does not take
@@ -82,7 +93,6 @@ def test_write_options_do_not_override_the_adapters_merge_arguments(
         model_config=config,
     )
 
-    assert merge_kwargs["streamed_exec"] is False
     assert merge_kwargs["merge_schema"] is False
     assert merge_kwargs["source_alias"] == "DBT_INTERNAL_SOURCE"
     assert "partition_by" not in merge_kwargs

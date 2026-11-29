@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+### Implements
+
+- `write_options` are passed to merge and delete+insert strategies on Delta tables (#68).
+
 ### Fixes
 
-- A Delta merge and delete+insert take the model's `write_options` that delta-rs' merge accepts, such as `max_spill_size` and `max_temp_directory_size`: without `max_spill_size`, delta-rs' merge has no memory limit and does not spill (#68).
 - Delta merge and delete+insert pass `streamed_exec=False`, so delta-rs reuses the collected source instead of building its own copy: about half the peak memory when most keys are new (#68).
 - Fix `position` changed behavior in Polars 2.2 and later.
 

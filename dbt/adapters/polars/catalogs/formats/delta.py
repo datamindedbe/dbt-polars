@@ -129,8 +129,9 @@ class DeltaFormat:
     def _merge_options(model_config: dict | None) -> dict:
         """The model's `write_options` that delta-rs' merge takes, e.g. `max_spill_size`
         (without it delta-rs' merge has no memory limit and does not spill) and
-        `max_temp_directory_size`. The adapter's own arguments are not overridden."""
-        return get_write_options(
+        `streamed_exec`, which defaults to False. The adapter's own arguments are not
+        overridden."""
+        options = get_write_options(
             DeltaTable.merge,
             model_config or {},
             ignore={
@@ -139,9 +140,9 @@ class DeltaFormat:
                 "source_alias",
                 "target_alias",
                 "merge_schema",
-                "streamed_exec",
             },
         )
+        return {"streamed_exec": False, **options}
 
     @staticmethod
     def merge(
@@ -167,7 +168,6 @@ class DeltaFormat:
                 source_alias="DBT_INTERNAL_SOURCE",
                 target_alias="DBT_INTERNAL_DEST",
                 merge_schema=allow_schema_evolution,
-                streamed_exec=False,
                 **DeltaFormat._merge_options(model_config),
             )
             .when_matched_update_all(except_cols=except_cols)
@@ -196,7 +196,6 @@ class DeltaFormat:
                 predicate,
                 source_alias="DBT_INTERNAL_SOURCE",
                 target_alias="DBT_INTERNAL_DEST",
-                streamed_exec=False,
                 **DeltaFormat._merge_options(model_config),
             )
             .when_matched_delete()

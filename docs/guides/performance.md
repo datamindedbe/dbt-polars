@@ -250,6 +250,60 @@ dbt-polars writes Iceberg tables in batches of rows. Polars computes one batch a
 
 The default is 50,000,000 rows. A smaller batch size lowers the memory use of a model, but writes more and smaller data files. Batches only apply to lazy results. A Python model that returns a DataFrame already holds all its data in memory.
 
+## Merging into Delta tables
+
+The merge and delete+insert incremental strategies on Delta tables run delta-rs' merge. It holds the new rows of the model in memory, and reads the files of the table that the new rows can match. Three things keep its memory use down.
+
+### Skip target files with statistics
+
+delta-rs only reads the files of the table that can contain a key of the new rows. It decides this from the minimum and maximum of each column, which Delta keeps for the first 32 columns of a table. Put the `unique_key` columns among the first 32 columns of the model, or keep statistics on all columns:
+
+```sql
+{{ config(
+    materialized="incremental",
+    unique_key="id",
+    write_options={"delta_write_options": {"configuration": {"delta.dataSkippingNumIndexedCols": "-1"}}},
+) }}
+```
+
+The configuration only applies when the table is created. For an existing table, set the property once with deltalake, and run the model with `--full-refresh` to write statistics for the existing files:
+
+```python
+from deltalake import DeltaTable
+
+DeltaTable("path/to/table").alter.set_table_properties({"delta.dataSkippingNumIndexedCols": "-1"})
+```
+
+Skipping files works best when the keys of new rows don't overlap with older files, for example an increasing id or a date. [incremental_predicates](../model-configuration.md#incremental_predicates) can limit the files to read further, for example to recent dates.
+
+### Spill to disk
+
+Without a limit, delta-rs' merge keeps everything in memory. Set `max_spill_size`, in bytes, to make it spill to disk beyond that size:
+
+```sql
+{{ config(
+    materialized="incremental",
+    unique_key="id",
+    write_options={"max_spill_size": 4 * 1024**3},
+) }}
+```
+
+The limit applies to delta-rs' merge only, so the model uses more memory than `max_spill_size` in total. A merge with a limit is slower. When the limit is too small for delta-rs to join the new rows with the table, the merge fails with a "Resources exhausted" error and leaves the table unchanged. Raise the limit in that case. `max_temp_directory_size` sets how much disk the spill can use, 100 GB by default.
+
+### Collect or stream the new rows
+
+dbt-polars collects the new rows and passes them to delta-rs with `streamed_exec=False`. delta-rs then uses the minimum and maximum of the keys to skip files. With `streamed_exec=True`, delta-rs reads the rows as a stream instead:
+
+```sql
+{{ config(materialized="incremental", unique_key="id", write_options={"streamed_exec": True}) }}
+```
+
+This can use slightly less memory when most keys of the new rows are already in the table, and much more when most are new.
+
+:::warning
+With `streamed_exec=True`, delta-rs reads the new rows only once and skips fewer files of the table based on their keys. Limit the files to read explicitly with [incremental_predicates](../model-configuration.md#incremental_predicates), for example on the range of dates or ids of the new rows.
+:::
+
 ## Read more
 
 * [Python models](python-models.md): LazyFrames and ephemeral Python models.
