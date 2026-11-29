@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- `write_options` are passed to merge and delete+insert strategies on Delta tables (#68).
+
 ### Fixes
 
 - Delta merge and delete+insert pass `streamed_exec=False`, so delta-rs reuses the collected source instead of building its own copy: about half the peak memory when most keys are new (#68).

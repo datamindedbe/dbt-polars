@@ -126,6 +126,25 @@ class DeltaFormat:
         )
 
     @staticmethod
+    def _merge_options(model_config: dict | None) -> dict:
+        """The model's `write_options` that delta-rs' merge takes, e.g. `max_spill_size`
+        (without it delta-rs' merge has no memory limit and does not spill) and
+        `streamed_exec`, which defaults to False. The adapter's own arguments are not
+        overridden."""
+        options = get_write_options(
+            DeltaTable.merge,
+            model_config or {},
+            ignore={
+                "source",
+                "predicate",
+                "source_alias",
+                "target_alias",
+                "merge_schema",
+            },
+        )
+        return {"streamed_exec": False, **options}
+
+    @staticmethod
     def merge(
         path: str | Path,
         df: pl.DataFrame,
@@ -134,6 +153,7 @@ class DeltaFormat:
         incremental_predicates: list[str] | None,
         allow_schema_evolution: bool,
         storage_options: dict[str, str] | None = None,
+        model_config: dict | None = None,
     ) -> None:
         predicate = " AND ".join(
             f"DBT_INTERNAL_SOURCE.{k} = DBT_INTERNAL_DEST.{k}" for k in keys
@@ -148,7 +168,7 @@ class DeltaFormat:
                 source_alias="DBT_INTERNAL_SOURCE",
                 target_alias="DBT_INTERNAL_DEST",
                 merge_schema=allow_schema_evolution,
-                streamed_exec=False,
+                **DeltaFormat._merge_options(model_config),
             )
             .when_matched_update_all(except_cols=except_cols)
             .when_not_matched_insert_all()
@@ -162,6 +182,7 @@ class DeltaFormat:
         keys: list[str],
         incremental_predicates: list[str] | None,
         storage_options: dict[str, str] | None = None,
+        model_config: dict | None = None,
     ) -> None:
         predicate = " AND ".join(
             f"DBT_INTERNAL_SOURCE.{k} = DBT_INTERNAL_DEST.{k}" for k in keys
@@ -175,7 +196,7 @@ class DeltaFormat:
                 predicate,
                 source_alias="DBT_INTERNAL_SOURCE",
                 target_alias="DBT_INTERNAL_DEST",
-                streamed_exec=False,
+                **DeltaFormat._merge_options(model_config),
             )
             .when_matched_delete()
             .execute()

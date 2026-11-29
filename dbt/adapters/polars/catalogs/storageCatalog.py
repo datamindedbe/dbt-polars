@@ -254,6 +254,7 @@ class StorageCatalog(BaseCatalog):
                     incremental_predicates,
                     allow_schema_evolution,
                     storage_options=opts,
+                    model_config=model_config,
                 )
             else:
                 FileFormat.merge(
@@ -280,7 +281,12 @@ class StorageCatalog(BaseCatalog):
             opts = self.get_storage_options(uri)
             if file_format_of(relation) == "delta":
                 DeltaFormat.delete_matched(
-                    uri, df, keys, incremental_predicates, storage_options=opts
+                    uri,
+                    df,
+                    keys,
+                    incremental_predicates,
+                    storage_options=opts,
+                    model_config=model_config,
                 )
             else:
                 FileFormat.delete_matched(
