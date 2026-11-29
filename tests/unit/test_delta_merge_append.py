@@ -59,10 +59,14 @@ CASES = {
 }
 
 
+_MESSAGES: dict[str, str] = {}
+
+
 def _outcome(uri: str, df: pl.DataFrame, evolve: bool):
     try:
         DeltaFormat.merge(uri, df, ["id"], None, None, evolve)
     except Exception as e:  # noqa: BLE001 - compared between the two paths
+        _MESSAGES[uri] = f"{type(e).__name__}: {e}"
         return ("error", type(e).__name__)
     table = pl.read_delta(uri)
     return (
@@ -93,7 +97,7 @@ def test_append_matches_the_merge(
         expected = _outcome(merged, source, evolve)
     actual = _outcome(appended, source, evolve)
 
-    assert actual == expected
+    assert actual == expected, (_MESSAGES.get(merged), _MESSAGES.get(appended))
     if expected[0] == "ok" and source.height:
         assert _last_operation(merged) == "MERGE"
         assert _last_operation(appended) == "WRITE"
