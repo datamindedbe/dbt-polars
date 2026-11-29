@@ -85,9 +85,9 @@ class TestIncrementalMergeDelta(PolarsTestMixin):
 # ---- memory -----------------------------------------------------------------------
 
 # 20M new rows merged into a small table. With streamed_exec=False delta-rs reuses
-# the collected source; the bound catches a second copy of it coming back.
+# the collected source: CI measured 0.7-1.3 GB; the bound catches a second copy.
 _BIG_ROWS = 20_000_000
-_MEMORY_THRESHOLD_BYTES = int(1.25 * 1024**3)
+_MEMORY_THRESHOLD_BYTES = int(1.75 * 1024**3)
 
 
 def _rss() -> int:
