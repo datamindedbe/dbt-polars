@@ -292,13 +292,13 @@ The limit applies to delta-rs' merge only, so the model uses more memory than `m
 
 ### Collect or stream the new rows
 
-dbt-polars collects the new rows and passes them to delta-rs with `streamed_exec=False`. delta-rs then uses the minimum and maximum of the keys to skip files. With `streamed_exec=True`, delta-rs reads the rows as a stream instead:
+With the merge strategy, dbt-polars passes the new rows to delta-rs as a stream, with `streamed_exec=False`. delta-rs then collects the rows, and uses the minimum and maximum of the keys to skip files. With `streamed_exec=True`, delta-rs merges the stream without collecting it first:
 
 ```sql
 {{ config(materialized="incremental", unique_key="id", write_options={"streamed_exec": True}) }}
 ```
 
-This can use slightly less memory when most keys of the new rows are already in the table, and much more when most are new.
+This uses less memory when many keys of the new rows are already in the table, and much more when most are new. The delete+insert strategy always collects the new rows, because it uses them twice.
 
 :::warning
 With `streamed_exec=True`, delta-rs reads the new rows only once and skips fewer files of the table based on their keys. Limit the files to read explicitly with [incremental_predicates](../model-configuration.md#incremental_predicates), for example on the range of dates or ids of the new rows.

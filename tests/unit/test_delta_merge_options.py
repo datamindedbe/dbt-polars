@@ -99,7 +99,7 @@ def test_write_options_do_not_override_the_adapters_merge_arguments(
 
 
 def test_a_merge_under_a_small_spill_limit_gives_the_merged_table(tmp_path):
-    """A 200k-row batch, half matching, into a 1M-row table with a 64 MB pool:
+    """A 200k-row batch, half matching, into a 1M-row table with a 256 MB pool:
     delta-rs works within it and the table is the merge's."""
     uri = str(tmp_path / "big")
     n = 1_000_000
@@ -107,7 +107,8 @@ def test_a_merge_under_a_small_spill_limit_gives_the_merged_table(tmp_path):
     batch = pl.DataFrame(
         {"id": range(n - 100_000, n + 100_000), "value": ["new"] * 200_000}
     )
-    config = {"write_options": {"max_spill_size": 64 * 2**20}}
+    # delta-rs splits the pool over its partitions, one per CPU core.
+    config = {"write_options": {"max_spill_size": 256 * 2**20}}
 
     DeltaFormat.merge(uri, batch, ["id"], None, None, False, model_config=config)
 
@@ -121,7 +122,7 @@ def test_delete_matched_under_a_small_spill_limit(tmp_path):
     uri = str(tmp_path / "big")
     n = 1_000_000
     pl.DataFrame({"id": range(n), "value": ["old"] * n}).write_delta(uri)
-    config = {"write_options": {"max_spill_size": 64 * 2**20}}
+    config = {"write_options": {"max_spill_size": 256 * 2**20}}
 
     DeltaFormat.delete_matched(
         uri, pl.DataFrame({"id": range(0, n, 2)}), ["id"], None, model_config=config

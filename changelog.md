@@ -10,6 +10,7 @@
 
 - Delta merge and delete+insert pass `streamed_exec=False`, so delta-rs reuses the collected source instead of building its own copy: about half the peak memory when most keys are new (#68).
 - Fix `position` changed behavior in Polars 2.2 and later.
+- The merge strategy on Delta tables passes the new rows to delta-rs as a stream instead of collecting them first, so `streamed_exec=True` no longer holds an extra copy (#68).
 
 ## v0.6.0
 

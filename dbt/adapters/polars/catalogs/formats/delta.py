@@ -147,7 +147,7 @@ class DeltaFormat:
     @staticmethod
     def merge(
         path: str | Path,
-        df: pl.DataFrame,
+        data: pl.DataFrame | pl.LazyFrame,
         keys: list[str],
         except_cols: list[str] | None,
         incremental_predicates: list[str] | None,
@@ -160,20 +160,36 @@ class DeltaFormat:
         )
         if incremental_predicates:
             predicate += " AND " + " AND ".join(incremental_predicates)
+
         dt = DeltaTable(str(path), storage_options=storage_options)
-        (
-            dt.merge(
-                df.to_arrow(),
-                predicate,
-                source_alias="DBT_INTERNAL_SOURCE",
-                target_alias="DBT_INTERNAL_DEST",
-                merge_schema=allow_schema_evolution,
-                **DeltaFormat._merge_options(model_config),
+
+        merge_options = {
+            "predicate": predicate,
+            "source_alias": "DBT_INTERNAL_SOURCE",
+            "target_alias": "DBT_INTERNAL_DEST",
+            "merge_schema": allow_schema_evolution,
+            **DeltaFormat._merge_options(model_config),
+        }
+
+        if (
+            isinstance(data, pl.LazyFrame)
+            and (model_config or {}).get("write_mode", "lazy") == "lazy"
+        ):
+            merger = data.sink_delta(
+                dt,
+                mode="merge",
+                engine="streaming",
+                delta_merge_options=merge_options,
             )
-            .when_matched_update_all(except_cols=except_cols)
-            .when_not_matched_insert_all()
-            .execute()
-        )
+        else:
+            df = data.collect() if isinstance(data, pl.LazyFrame) else data
+            # An Arrow table, which delta-rs reuses with streamed_exec=False; a
+            # DataFrame passed as is would be copied.
+            merger = dt.merge(df.to_arrow(), **merge_options)
+
+        merger.when_matched_update_all(
+            except_cols=except_cols
+        ).when_not_matched_insert_all().execute()
 
     @staticmethod
     def delete_matched(
