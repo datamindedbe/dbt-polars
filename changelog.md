@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Fix `position` changed behavior in Polars 2.2 and later.
+
 ## v0.6.0
 
 ### Implements

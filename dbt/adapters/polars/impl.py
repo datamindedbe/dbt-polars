@@ -365,6 +365,12 @@ class PolarsAdapter(BaseAdapter):
 
         return self.get_storage_catalog(catalog).config.schema
 
+    @available
+    def polars_version(self) -> tuple[int, int]:
+        """The installed Polars version as (major, minor), for macros to compare."""
+        major, minor = (int(part) for part in pl.__version__.split(".")[:2])
+        return major, minor
+
     def build_catalog_relation(self, config) -> None:
         return None
 
