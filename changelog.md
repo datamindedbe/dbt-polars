@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Delta merge and delete+insert pass `streamed_exec=False`, so delta-rs reuses the collected source instead of building its own copy: about half the peak memory when most keys are new (#68).
+
 ## v0.6.0
 
 ### Implements
