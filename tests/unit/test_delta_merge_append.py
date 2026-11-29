@@ -64,8 +64,10 @@ CASES = {
 _MESSAGES: dict[str, str] = {}
 
 
-# Sources the append refuses, so the merge writes them.
-FALLBACK = {"a column missing", "a column of nulls", "a list of nulls"}
+# Sources the append refuses, so the merge writes them: columns of nulls, and a
+# schema difference only schema evolution lets an append through.
+FALLBACK = {"a column of nulls", "a list of nulls"}
+FALLBACK_FIXED = {"a column missing", "an extra column"}
 
 
 def _outcome(uri: str, df: pl.DataFrame, evolve: bool):
@@ -107,4 +109,8 @@ def test_append_matches_the_merge(
     if expected[0] == "ok" and source.height:
         assert _last_operation(merged) == "MERGE"
         # What the append cannot write goes to the merge.
-        assert _last_operation(appended) == ("MERGE" if case in FALLBACK else "WRITE")
+        assert _last_operation(appended) == (
+            "MERGE"
+            if case in FALLBACK or (case in FALLBACK_FIXED and not evolve)
+            else "WRITE"
+        )
