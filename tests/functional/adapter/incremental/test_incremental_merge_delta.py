@@ -1,16 +1,10 @@
 """An incremental merge into a Delta table, run through dbt as a model folds
-batches of files, and the memory a large new batch takes (#68)."""
-
-import tempfile
-import threading
-import time
-from pathlib import Path
+batches of files: new batches are appended, a corrected one merges (#68)."""
 
 import polars as pl
-import pyarrow as pa
 import pytest
 from dbt.tests.util import get_connection, run_dbt
-from deltalake import DeltaTable, write_deltalake
+from deltalake import DeltaTable
 
 from dbt.adapters.polars.testing.mixin import PolarsTestMixin
 from dbt.adapters.polars.testing.utils import resolve_relation
@@ -80,69 +74,3 @@ class TestIncrementalMergeDelta(PolarsTestMixin):
             table.group_by("file").agg(pl.col("value").unique().sort()).iter_rows()
         )
         assert by_file["f2"] == ["v1"] and by_file["f1"] == ["v0"]
-
-
-# ---- memory -----------------------------------------------------------------------
-
-# 20M new rows merged into a small table: committed as an append. The bound catches
-# a second copy of the source.
-_BIG_ROWS = 20_000_000
-_MEMORY_THRESHOLD_BYTES = int(1.75 * 1024**3)
-
-
-def _rss() -> int:
-    for line in Path("/proc/self/status").read_text().splitlines():
-        if line.startswith("VmRSS:"):
-            return int(line.split()[1]) * 1024
-    raise OSError("VmRSS not found")
-
-
-def _peak_delta(run) -> int:
-    baseline = _rss()
-    peak = [baseline]
-    stop = threading.Event()
-
-    def monitor():
-        while not stop.is_set():
-            peak[0] = max(peak[0], _rss())
-            time.sleep(0.02)
-
-    t = threading.Thread(target=monitor, daemon=True)
-    t.start()
-    try:
-        run()
-    finally:
-        stop.set()
-        t.join()
-    return peak[0] - baseline
-
-
-@pytest.mark.require_configs("default")
-@pytest.mark.skip_profiles("iceberg")
-class TestIncrementalMergeDeltaMemory(PolarsTestMixin):
-    @pytest.fixture(scope="class")
-    def source(self, tmp_path_factory):
-        return str(tmp_path_factory.mktemp("big") / "batch.parquet")
-
-    @pytest.fixture(scope="class")
-    def models(self, source):
-        return {"fact.py": _MODEL.format(source=source)}
-
-    def test_a_large_new_batch_merges_in_bounded_memory(self, project, source):
-        if not Path("/proc/self/status").exists():
-            pytest.skip("Memory monitoring requires /proc/self/status (Linux only)")
-        _batch("f0", 10, "v0").write_parquet(source)
-        run_dbt(["run"])
-        uri = _table_uri(project, "fact")
-        _batch("f1", _BIG_ROWS, "v0").write_parquet(source)
-        with tempfile.TemporaryDirectory() as warm:  # delta-rs' thread pool, up front
-            write_deltalake(warm, pa.table({"x": [1]}), mode="overwrite")
-
-        grown = _peak_delta(lambda: run_dbt(["run"]))
-
-        assert _operations(uri)[-1] == "WRITE"
-        assert pl.scan_delta(uri).select(pl.len()).collect().item() == _BIG_ROWS + 10
-        assert grown < _MEMORY_THRESHOLD_BYTES, (
-            f"peak memory grew {grown // 2**20} MB, over "
-            f"{_MEMORY_THRESHOLD_BYTES // 2**20} MB"
-        )

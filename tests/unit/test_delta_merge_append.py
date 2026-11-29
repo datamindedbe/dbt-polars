@@ -2,6 +2,8 @@
 exactly as delta-rs' merge would, or fail where the merge fails: each case runs
 both ways on twin tables and compares the schema and rows, or the error."""
 
+import subprocess
+import sys
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -114,3 +116,73 @@ def test_append_matches_the_merge(
             if case in FALLBACK or (case in FALLBACK_FIXED and not evolve)
             else "WRITE"
         )
+
+
+# ---- memory -----------------------------------------------------------------------
+
+_MEASURE = """
+import resource, sys
+import polars as pl
+from dbt.adapters.polars.catalogs.formats.delta import DeltaFormat
+uri, start, rows = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+force_merge = sys.argv[4] == "1"
+if force_merge:
+    DeltaFormat._append_if_all_new = staticmethod(lambda *a: False)
+df = pl.DataFrame({
+    "id": pl.int_range(start, start + rows, eager=True),
+    "file": pl.repeat("new", rows, eager=True),
+    "value": pl.int_range(0, rows, eager=True) * 3,
+})
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+DeltaFormat.merge(uri, df, ["id"], None, None, False)
+print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before)
+"""
+
+_TARGET_ROWS = 30_000_000
+_BATCH_ROWS = 3_000_000
+
+
+def _peak_kb(uri: str, start: int, force_merge: bool) -> int:
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _MEASURE,
+            uri,
+            str(start),
+            str(_BATCH_ROWS),
+            str(int(force_merge)),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return int(out.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="ru_maxrss in KB on Linux")
+def test_a_new_batch_into_a_large_table_takes_less_memory_than_the_merge(tmp_path):
+    """3M new rows into a 30M-row table, each way in a fresh process: the append
+    grows peak memory by well under what delta-rs' merge does."""
+    target = pl.DataFrame(
+        {
+            "id": pl.int_range(0, _TARGET_ROWS, eager=True),
+            "file": pl.repeat("old", _TARGET_ROWS, eager=True),
+            "value": pl.int_range(0, _TARGET_ROWS, eager=True),
+        }
+    )
+    merged, appended = str(tmp_path / "merged"), str(tmp_path / "appended")
+    for uri in (merged, appended):
+        target.write_delta(uri, delta_write_options={"target_file_size": 64 * 2**20})
+    del target
+
+    merge_kb = _peak_kb(merged, _TARGET_ROWS, force_merge=True)
+    append_kb = _peak_kb(appended, _TARGET_ROWS, force_merge=False)
+
+    print(f"peak growth: merge {merge_kb // 1024} MB, append {append_kb // 1024} MB")
+    assert _last_operation(merged) == "MERGE"
+    assert _last_operation(appended) == "WRITE"
+    assert pl.scan_delta(appended).select(pl.len()).collect().item() == (
+        _TARGET_ROWS + _BATCH_ROWS
+    )
+    assert append_kb < merge_kb / 2, (merge_kb // 1024, append_kb // 1024)
