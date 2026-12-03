@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.1
+
 ### Implements
 
 - `write_options` are passed to merge and delete+insert strategies on Delta tables (#68).
