@@ -7,12 +7,14 @@
 ### Implements
 
 - `write_options` are passed to merge and delete+insert strategies on Delta tables (#68).
+- Delta merge and delete+insert skip target files by the values of key columns with at most 100 distinct values (#76).
 - `dbt show` on Python models and on models that ref Python ephemeral models (#77).
 
 ### Fixes
 
 - Delta merge and delete+insert pass `streamed_exec=False`, so delta-rs reuses the collected source instead of building its own copy: about half the peak memory when most keys are new (#68).
 - Fix `position` changed behavior in Polars 2.2 and later.
+- In delta merge, when `streamed_exec=True` new rows are passed to delta-rs as a stream (#68).
 
 ## v0.6.0
 
