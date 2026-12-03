@@ -160,7 +160,8 @@ def test_keys_with_a_gap_skip_the_files_without_them(tmp_path, method):
         DeltaFormat.delete_matched(uri, batch, ["day", "id"], None)
         expected = {"num_target_rows_deleted": 100}
 
-    metrics = DeltaTable(uri).history(1)[0]["operationMetrics"]
+    # history() returns a list before deltalake 1.7.0 and a generator from it
+    metrics = next(iter(DeltaTable(uri).history(1)))["operationMetrics"]
     assert {key: metrics[key] for key in expected} == expected
 
 
