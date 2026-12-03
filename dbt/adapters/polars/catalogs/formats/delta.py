@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 from deltalake import DeltaTable
 
 import polars as pl
 from dbt.adapters.polars.catalogs.baseCatalog import get_write_options
 from dbt.adapters.polars.utils import first_day_from
+
+MAX_KEY_FILTER_VALUES = 100
 
 
 class DeltaFormat:
@@ -145,6 +148,46 @@ class DeltaFormat:
         return {"streamed_exec": False, **options}
 
     @staticmethod
+    def key_filters(df: pl.DataFrame, keys: list[str]) -> list[str]:
+        """`DBT_INTERNAL_DEST.<key> IN (...)` for each integer, string or date key
+        column of the new rows with at most MAX_KEY_FILTER_VALUES distinct values.
+        delta-rs skips the target files whose statistics exclude all of them; from
+        the new rows alone it only derives the min/max of each key, which covers every
+        file when the keys have a gap."""
+        filters = []
+        for key in keys:
+            column = df.get_column(key).drop_nulls()
+            if not (column.dtype.is_integer() or column.dtype in (pl.String, pl.Date)):
+                continue
+            approx_unique = cast(int, column.approx_n_unique())
+            if column.is_empty() or approx_unique > 2 * MAX_KEY_FILTER_VALUES:
+                continue
+            values = column.unique().sort()
+            if len(values) > MAX_KEY_FILTER_VALUES:
+                continue
+            if column.dtype == pl.String:
+                literals = ["'" + value.replace("'", "''") + "'" for value in values]
+            elif column.dtype == pl.Date:
+                literals = [f"'{value.isoformat()}'" for value in values]
+            else:
+                literals = [str(value) for value in values]
+            filters.append(f"DBT_INTERNAL_DEST.{key} IN ({', '.join(literals)})")
+        return filters
+
+    @staticmethod
+    def merge_predicate(
+        keys: list[str],
+        incremental_predicates: list[str] | None,
+        df: pl.DataFrame | None = None,
+    ) -> str:
+        """The merge's join on the keys, with the key filters of the new rows `df`
+        when they are at hand."""
+        parts = [f"DBT_INTERNAL_SOURCE.{k} = DBT_INTERNAL_DEST.{k}" for k in keys]
+        if df is not None:
+            parts += DeltaFormat.key_filters(df, keys)
+        return " AND ".join(parts + (incremental_predicates or []))
+
+    @staticmethod
     def merge(
         path: str | Path,
         data: pl.DataFrame | pl.LazyFrame,
@@ -155,37 +198,41 @@ class DeltaFormat:
         storage_options: dict[str, str] | None = None,
         model_config: dict | None = None,
     ) -> None:
-        predicate = " AND ".join(
-            f"DBT_INTERNAL_SOURCE.{k} = DBT_INTERNAL_DEST.{k}" for k in keys
-        )
-        if incremental_predicates:
-            predicate += " AND " + " AND ".join(incremental_predicates)
-
         dt = DeltaTable(str(path), storage_options=storage_options)
-
         merge_options = {
-            "predicate": predicate,
             "source_alias": "DBT_INTERNAL_SOURCE",
             "target_alias": "DBT_INTERNAL_DEST",
             "merge_schema": allow_schema_evolution,
             **DeltaFormat._merge_options(model_config),
         }
 
+        # With streamed_exec=False delta-rs collects the new rows anyway, so
+        # collecting them here costs no memory and gives the key filters.
         if (
-            isinstance(data, pl.LazyFrame)
+            merge_options["streamed_exec"]
+            and isinstance(data, pl.LazyFrame)
             and (model_config or {}).get("write_mode", "lazy") == "lazy"
         ):
             merger = data.sink_delta(
                 dt,
                 mode="merge",
                 engine="streaming",
-                delta_merge_options=merge_options,
+                delta_merge_options={
+                    "predicate": DeltaFormat.merge_predicate(
+                        keys, incremental_predicates
+                    ),
+                    **merge_options,
+                },
             )
         else:
             df = data.collect() if isinstance(data, pl.LazyFrame) else data
             # An Arrow table, which delta-rs reuses with streamed_exec=False; a
             # DataFrame passed as is would be copied.
-            merger = dt.merge(df.to_arrow(), **merge_options)
+            merger = dt.merge(
+                df.to_arrow(),
+                DeltaFormat.merge_predicate(keys, incremental_predicates, df),
+                **merge_options,
+            )
 
         merger.when_matched_update_all(
             except_cols=except_cols
@@ -200,11 +247,7 @@ class DeltaFormat:
         storage_options: dict[str, str] | None = None,
         model_config: dict | None = None,
     ) -> None:
-        predicate = " AND ".join(
-            f"DBT_INTERNAL_SOURCE.{k} = DBT_INTERNAL_DEST.{k}" for k in keys
-        )
-        if incremental_predicates:
-            predicate += " AND " + " AND ".join(incremental_predicates)
+        predicate = DeltaFormat.merge_predicate(keys, incremental_predicates, df)
         dt = DeltaTable(str(path), storage_options=storage_options)
         (
             dt.merge(
