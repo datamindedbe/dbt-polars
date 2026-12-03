@@ -5,6 +5,7 @@
 ### Implements
 
 - `write_options` are passed to merge and delete+insert strategies on Delta tables (#68).
+- `dbt show` on Python models and on models that ref Python ephemeral models (#77).
 
 ### Fixes
 
