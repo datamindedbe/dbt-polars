@@ -25,6 +25,26 @@ models__sample_model = """
 select * from {{ ref('sample_seed') }}
 """
 
+models__python_model = """
+import polars as pl
+
+def model(dbt, session):
+    return dbt.ref("sample_seed").filter(pl.col("sample_bool"))
+"""
+
+models__python_ephemeral_model = """
+import polars as pl
+
+def model(dbt, session):
+    dbt.config(materialized="ephemeral")
+    return dbt.ref("sample_seed").with_columns(pl.col("sample_num") * 10)
+"""
+
+models__sql_on_python_ephemeral = """
+select sample_num + 1 as sample_num_plus_one
+from {{ ref('python_ephemeral_model') }}
+"""
+
 seeds__sample_seed = """sample_num,sample_bool
 1,true
 2,false

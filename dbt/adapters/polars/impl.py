@@ -245,6 +245,7 @@ class PolarsAdapter(BaseAdapter):
         self._catalog_adapters_lock = threading.Lock()
         self._node_configs: dict[tuple, RelationConfig] = {}
         self._source_configs: dict[tuple, dict] = {}
+        self.show_frames: dict[str, pl.LazyFrame] = {}
         self.configs_loaded_from_manifest = False
         compute_slots.configure(config.credentials.compute_threads)
 
@@ -1336,7 +1337,9 @@ class PolarsAdapter(BaseAdapter):
             # e.g. a deferred relation, which isn't in this project's manifest
             return relation
 
-    def unit_test_actual(self, code: str, extra_ctes: list | None) -> pl.LazyFrame:
+    def evaluate_compiled_code(
+        self, code: str, extra_ctes: list | None
+    ) -> pl.LazyFrame:
         extra_ctes = extra_ctes or []
         cte_frames = self._evaluate_ctes(extra_ctes)
         stripped_code = self._strip_all_ctes(code, extra_ctes)
@@ -1347,11 +1350,23 @@ class PolarsAdapter(BaseAdapter):
         )
 
     @available
+    def polars_register_show_frame(
+        self, unique_id: str, compiled_code: str, extra_ctes: list | None
+    ) -> str:
+        """dbt show passes only a SQL string to execute(), so the evaluated
+        node is registered under a name that query can select from."""
+        frame_name = "dbt_show__" + re.sub(r"\W", "_", unique_id)
+        self.show_frames[frame_name] = self.evaluate_compiled_code(
+            compiled_code, extra_ctes
+        )
+        return frame_name
+
+    @available
     @holds_compute_slot
     def polars_get_columns_in_unit_test(
         self, sql: str, extra_ctes: list | None
     ) -> list[PolarsColumn]:
-        schema = self.unit_test_actual(sql, extra_ctes).collect_schema()
+        schema = self.evaluate_compiled_code(sql, extra_ctes).collect_schema()
         return [
             PolarsColumn(name, polars_type_name(dtype))
             for name, dtype in schema.items()
@@ -1368,7 +1383,7 @@ class PolarsAdapter(BaseAdapter):
     ) -> tuple[AdapterResponse, agate.Table]:
         """The actual and expected rows, labeled in an `actual_or_expected` column
         as dbt-core's unit test runner expects."""
-        actual = self.unit_test_actual(sql, extra_ctes)
+        actual = self.evaluate_compiled_code(sql, extra_ctes)
         schema = actual.collect_schema()
         column_by_lower_name = {name.lower(): name for name in schema}
         if expected_rows:
@@ -1699,7 +1714,7 @@ class PolarsAdapter(BaseAdapter):
                 + "statement calls without fetch_result, use macros instead."
             )
 
-        df = self._run_sql(sql)
+        df = self._run_sql(sql, extra_frames=self.show_frames or None)
         if limit is not None and limit >= 0:
             df = df.head(limit)
         return AdapterResponse(_message="OK"), table_from_data(
