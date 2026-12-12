@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import warnings
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
@@ -21,6 +22,7 @@ from dbt_common.clients.agate_helper import (
 )
 from dbt_common.clients.agate_helper import (
     Number,
+    empty_table,
     table_from_data,
 )
 from dbt_common.contracts.constraints import ConstraintType
@@ -53,6 +55,45 @@ def _normalize_partition_by(partition_by: str | list[str] | None) -> list[str]:
 
 
 logger = AdapterLogger("polars")
+
+_CATALOG_STATEMENT_KEYWORDS = frozenset(
+    {
+        "ALTER",
+        "CALL",
+        "CREATE",
+        "DELETE",
+        "DROP",
+        "INSERT",
+        "MERGE",
+        "TRUNCATE",
+        "UPDATE",
+    }
+)
+
+
+def _polars_supports_sql_catalog() -> bool:
+    return hasattr(pl.SQLContext, "register_catalog")
+
+
+def _has_sql_tokens(sql: str) -> bool:
+    for parsed in sqlparse.parse(sql):
+        for token in parsed.flatten():
+            if (
+                not token.is_whitespace
+                and token.ttype not in sqlparse.tokens.Comment
+                and token.value != ";"
+            ):
+                return True
+    return False
+
+
+def _first_sql_keyword(sql: str) -> str:
+    for parsed in sqlparse.parse(sql):
+        first = parsed.token_first(skip_ws=True, skip_cm=True)
+        if first is not None:
+            match = re.match(r"([A-Za-z]+)", first.value)
+            return match.group(1).upper() if match else ""
+    return ""
 
 
 def _key_part(df: pl.DataFrame, k: str) -> pl.Expr:
@@ -1700,6 +1741,59 @@ class PolarsAdapter(BaseAdapter):
             relation, rows_to_close, rows_to_insert, scd_id_col
         )
 
+    @available
+    def supports_sql_hooks(self) -> bool:
+        """True when Polars can execute SQL directly against a configured Iceberg
+        catalog (requires Polars >= 2.2 with SQLContext.register_catalog)."""
+        if not _polars_supports_sql_catalog():
+            return False
+        credentials = cast(PolarsCredentials, self.config.credentials)
+        return any(
+            self.get_storage_catalog(name).supports_sql_catalog()
+            for name in credentials.catalog_configs
+        )
+
+    def _register_iceberg_catalogs(self, ctx: pl.SQLContext) -> list[BaseCatalog]:
+        if not _polars_supports_sql_catalog():
+            return []
+        credentials = cast(PolarsCredentials, self.config.credentials)
+        default_catalog = credentials.catalog
+        registered: list[BaseCatalog] = []
+        unstable_warning = getattr(pl.exceptions, "UnstableWarning", Warning)
+        for name in credentials.catalog_configs:
+            catalog = self.get_storage_catalog(name)
+            entry = catalog.sql_catalog()
+            if entry is None:
+                continue
+            pyiceberg_cat, storage_options = entry
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=unstable_warning)
+                ctx.register_catalog(
+                    name,
+                    pyiceberg_cat,
+                    default_namespace=catalog.config.schema,
+                    default=(name == default_catalog),
+                    storage_options=storage_options,
+                )
+            registered.append(catalog)
+        return registered
+
+    def _execute_catalog_sql(self, sql: str) -> pl.DataFrame:
+        statements = [stmt for stmt in sqlparse.split(sql) if _has_sql_tokens(stmt)]
+        if not statements:
+            return pl.DataFrame()
+        ctx = pl.SQLContext()
+        registered = self._register_iceberg_catalogs(ctx)
+        result = pl.DataFrame()
+        try:
+            for stmt in statements:
+                with self.connections.exception_handler(stmt):
+                    result = ctx.execute(stmt, eager=True)
+        finally:
+            for catalog in registered:
+                catalog.invalidate_sql_catalog_cache()
+        return result
+
     @holds_compute_slot
     def execute(
         self,
@@ -1709,12 +1803,22 @@ class PolarsAdapter(BaseAdapter):
         limit: int | None = None,
     ) -> tuple[AdapterResponse, agate.Table]:
         if not fetch:
-            raise DbtRuntimeError(
-                "dbt-polars does not support SQL in hooks, run-operation --sql or "
-                + "statement calls without fetch_result, use macros instead."
-            )
+            if not self.supports_sql_hooks():
+                raise DbtRuntimeError(
+                    "dbt-polars does not support SQL in hooks, run-operation --sql or "
+                    + "statement calls without fetch_result (requires an Iceberg "
+                    + "catalog and Polars >= 2.2), use macros instead."
+                )
+            self._execute_catalog_sql(sql)
+            return AdapterResponse(_message="OK"), empty_table()
 
-        df = self._run_sql(sql, extra_frames=self.show_frames or None)
+        if (
+            self.supports_sql_hooks()
+            and _first_sql_keyword(sql) in _CATALOG_STATEMENT_KEYWORDS
+        ):
+            df = self._execute_catalog_sql(sql)
+        else:
+            df = self._run_sql(sql, extra_frames=self.show_frames or None)
         if limit is not None and limit >= 0:
             df = df.head(limit)
         return AdapterResponse(_message="OK"), table_from_data(

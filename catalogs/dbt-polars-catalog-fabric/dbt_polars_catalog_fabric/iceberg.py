@@ -70,3 +70,6 @@ class FabricIcebergCatalog(IcebergCatalog):
             self._load_table(self._id(relation)),
             storage_options=self.onelake.storage_options(),
         )
+
+    def sql_storage_options(self) -> dict[str, str] | None:
+        return self.onelake.storage_options()

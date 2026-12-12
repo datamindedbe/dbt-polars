@@ -27,7 +27,7 @@ Overview of features dbt-polars already supports and plans to support in the fut
 | dbt docs generate | ✅ | |
 | dbt show | ✅ | |
 | dbt clone | ❌️ | |
-| Hooks | ❌️ | |
+| Hooks | 🟡 | Macro-only hooks work on all catalogs. SQL hooks (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, DDL, `CALL`, `SELECT`) require an Iceberg catalog and Polars >= 2.2. |
 | Grants | ❌️ | |
 | Model contracts | ✅ | |
 

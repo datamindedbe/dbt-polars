@@ -44,6 +44,10 @@ class FabricCatalog(TableFormatCatalog):
     def after_create(self, relation: PolarsRelation, table_format: str) -> None:
         self.onelake.remember_table(relation, table_format)
 
+    def invalidate_sql_catalog_cache(self) -> None:
+        super().invalidate_sql_catalog_cache()
+        self.onelake.table_formats.clear()
+
     # ── schema management and listing ──────────────────────────────────────────
 
     def create_schema(self, relation: PolarsRelation) -> None:

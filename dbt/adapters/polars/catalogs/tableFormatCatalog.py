@@ -1,6 +1,8 @@
+import importlib.util
 import threading
 from abc import abstractmethod
 from datetime import datetime
+from typing import Any
 
 from dbt_common.exceptions import DbtRuntimeError
 
@@ -88,6 +90,22 @@ class TableFormatCatalog(BaseCatalog):
             self.loaded_iceberg_catalog._invalidate_table_cache(  # type: ignore[attr-defined]
                 (relation.schema, relation.identifier)
             )
+
+    def supports_sql_catalog(self) -> bool:
+        return (
+            self.loaded_iceberg_catalog is not None
+            or self.default_table_format == "iceberg"
+            or importlib.util.find_spec("pyiceberg") is not None
+        )
+
+    def sql_catalog(self) -> tuple[Any, dict[str, str] | None] | None:
+        if not self.supports_sql_catalog():
+            return None
+        return self.iceberg_catalog.sql_catalog()
+
+    def invalidate_sql_catalog_cache(self) -> None:
+        if self.loaded_iceberg_catalog is not None:
+            self.loaded_iceberg_catalog.invalidate_sql_catalog_cache()
 
     def catalog_for_format(self, table_format: str) -> BaseCatalog:
         if table_format == "iceberg":
