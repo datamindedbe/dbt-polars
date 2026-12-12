@@ -2,6 +2,7 @@ import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 from dbt_common.exceptions import DbtRuntimeError
 
@@ -212,3 +213,15 @@ class BaseCatalog(ABC):
         # TODO: Test if this function needs to be implemented for the local adapter
         # to enable adding columns in seeds
         pass
+
+    def supports_sql_catalog(self) -> bool:
+        """True when this catalog exposes an Iceberg catalog for Polars SQLContext."""
+        return False
+
+    def sql_catalog(self) -> tuple[Any, dict[str, str] | None] | None:
+        """Return `(pyiceberg_catalog, storage_options)` for Polars SQLContext
+        registration, or None when not supported."""
+        return None
+
+    def invalidate_sql_catalog_cache(self) -> None:
+        """Drop cached metadata after SQL executed directly against the catalog."""

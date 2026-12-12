@@ -246,6 +246,19 @@ class IcebergCatalog(BaseCatalog):
     def _invalidate_table_cache(self, identifier: tuple[str, str]) -> None:
         self._table_cache.pop(identifier, None)
 
+    def supports_sql_catalog(self) -> bool:
+        return True
+
+    def sql_storage_options(self) -> dict[str, str] | None:
+        return None
+
+    def sql_catalog(self) -> tuple[Any, dict[str, str] | None] | None:
+        return (self._catalog, self.sql_storage_options())
+
+    def invalidate_sql_catalog_cache(self) -> None:
+        self._table_cache.clear()
+        self._known_namespaces.clear()
+
     def _commit(
         self,
         identifier: tuple[str, str],

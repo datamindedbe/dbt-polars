@@ -1,3 +1,4 @@
+import polars as pl
 import pytest
 from dbt.cli.main import cli
 from dbt.tests.util import run_dbt, run_dbt_and_capture
@@ -7,6 +8,8 @@ from dbt.adapters.polars.testing.mixin import PolarsTestMixin
 run_operation_supports_sql = any(
     param.name == "sql" for param in cli.commands["run-operation"].params
 )
+
+polars_supports_sql_catalog = hasattr(pl.SQLContext, "register_catalog")
 
 my_model_sql = "{{ config(materialized='table') }}\nselect 1 as id"
 
@@ -25,6 +28,7 @@ select 1 as id
 seed_csv = "id\n1\n"
 
 
+@pytest.mark.require_profiles("local", "azure", "s3")
 class TestSqlPreHookFails(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def models(self):
@@ -38,6 +42,7 @@ class TestSqlPreHookFails(PolarsTestMixin):
         assert "dbt-polars does not support SQL hooks" in log_output
 
 
+@pytest.mark.require_profiles("local", "azure", "s3")
 class TestSqlPostHookFails(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def models(self):
@@ -52,6 +57,7 @@ class TestSqlPostHookFails(PolarsTestMixin):
         assert "dbt-polars does not support SQL hooks" in log_output
 
 
+@pytest.mark.require_profiles("local", "azure", "s3")
 class TestSnapshotSqlHookFails(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def snapshots(self):
@@ -76,6 +82,7 @@ class TestMacroOnlyHookPasses(PolarsTestMixin):
         assert "running pre-hook" in log_output
 
 
+@pytest.mark.require_profiles("local", "azure", "s3")
 class TestOnRunStartSqlHookFails(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def models(self):
@@ -90,6 +97,7 @@ class TestOnRunStartSqlHookFails(PolarsTestMixin):
         assert "dbt-polars does not support SQL in hooks" in log_output
 
 
+@pytest.mark.require_profiles("local", "azure", "s3")
 class TestOnRunEndSqlHookFails(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def models(self):
@@ -104,6 +112,7 @@ class TestOnRunEndSqlHookFails(PolarsTestMixin):
         assert "dbt-polars does not support SQL in hooks" in log_output
 
 
+@pytest.mark.require_profiles("local", "azure", "s3")
 class TestRunOperationSqlFails(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def macros(self):
@@ -128,6 +137,21 @@ class TestRunOperationSqlFails(PolarsTestMixin):
             ["run-operation", "run_statement"], expect_pass=False
         )
         assert "dbt-polars does not support SQL" in log_output
+
+
+@pytest.mark.require_profiles("iceberg")
+@pytest.mark.skipif(
+    polars_supports_sql_catalog,
+    reason="Iceberg SQL hooks are supported on Polars >= 2.2",
+)
+class TestIcebergSqlHooksRequirePolars22(PolarsTestMixin):
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {"my_model.sql": '{{ config(post_hook="select 1") }}' + my_model_sql}
+
+    def test_sql_hook_fails_before_polars_2_2(self, project):
+        _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
+        assert "dbt-polars does not support SQL hooks" in log_output
 
 
 class TestOnRunEndMacroOnlyHookPasses(PolarsTestMixin):

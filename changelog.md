@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Implements
+
+- Support SQL DML, DDL, `CALL` procedures, and read-only `SELECT` statements in `pre_hook`, `post_hook`, `on-run-start`, `on-run-end`, `statement`, and `run-operation --sql` for Iceberg catalogs on Polars >= 2.2 (#82).
+- Register configured Iceberg catalogs on Polars `SQLContext` so `run_query` can execute Iceberg `CALL` procedures such as `rewrite_data_files` and `expire_snapshots` (#79).
+
 ## v0.6.1
 
 ### Implements

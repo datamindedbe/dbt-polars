@@ -2,10 +2,17 @@
   {% for hook in hooks | selectattr('transaction', 'equalto', inside_transaction) %}
     {% set rendered = render(hook.get('sql')) | trim %}
     {% if (rendered | length) > 0 %}
-      {{ exceptions.raise_compiler_error(
-          "dbt-polars does not support SQL hooks: there is no database to run them on. "
-          ~ "Hooks that only call macros are supported. Hook SQL:\n" ~ rendered
-      ) }}
+      {% if adapter.supports_sql_hooks() %}
+        {% call statement(auto_begin=inside_transaction) %}
+          {{ rendered }}
+        {% endcall %}
+      {% else %}
+        {{ exceptions.raise_compiler_error(
+            "dbt-polars does not support SQL hooks: SQL hooks require an Iceberg "
+            ~ "catalog and Polars >= 2.2. Hooks that only call macros are supported. "
+            ~ "Hook SQL:\n" ~ rendered
+        ) }}
+      {% endif %}
     {% endif %}
   {% endfor %}
 {% endmacro %}
