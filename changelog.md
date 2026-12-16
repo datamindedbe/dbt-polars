@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- An Iceberg merge raises when several new rows match the same existing row, as a Delta merge does. It wrote all of them before.
+
 ## v0.6.1
 
 ### Implements
