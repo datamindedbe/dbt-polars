@@ -105,6 +105,12 @@ class BaseCatalog(ABC):
     @abstractmethod
     def get_partition_columns(self, relation: PolarsRelation) -> list[str]: ...
 
+    def normalize_partition_by(
+        self, relation: PolarsRelation, partition_by: list[str]
+    ) -> list[str]:
+        """`partition_by` written the way get_partition_columns returns it."""
+        return partition_by
+
     @abstractmethod
     def truncate_relation(
         self, relation: PolarsRelation, model_config: dict | None = None

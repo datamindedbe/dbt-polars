@@ -80,6 +80,12 @@ The columns to partition the table by, as a column name or a list of column name
 {{ config(partition_by=["order_date"]) }}
 ```
 
+Iceberg tables also take the partition transforms `year`, `month`, `day`, `hour`, `bucket` and `truncate`:
+
+```sql
+{{ config(partition_by=["day(ordered_at)", "bucket(customer_id, 16)"]) }}
+```
+
 * Supported by Delta and Iceberg tables in all catalogs.
 * Not supported by tables stored as Parquet, CSV or NDJSON.
 

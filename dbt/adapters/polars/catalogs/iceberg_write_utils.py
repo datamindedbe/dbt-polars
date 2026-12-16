@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterator
+import re
+from collections.abc import Callable, Collection, Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -11,8 +12,10 @@ from dbt.adapters.polars.utils import first_day_from, in_time_range
 if TYPE_CHECKING:
     import pyarrow as pa
     from pyiceberg.io import FileIO
+    from pyiceberg.partitioning import PartitionField
     from pyiceberg.schema import Schema
     from pyiceberg.table import Table, Transaction
+    from pyiceberg.table.metadata import TableMetadata
     from pyiceberg.table.update.snapshot import _SnapshotProducer
 
 _DEFAULT_BATCH_SIZE = 50_000_000
@@ -381,14 +384,59 @@ def _sync_schema(
         update.union_by_name(pa.schema(unchanged_types))
 
 
+# E.g. day(created_at), bucket(id, 16) or truncate(name, 3)
+_PARTITION_TRANSFORM_RE = re.compile(
+    r"(year|month|day|hour)\(\s*([^,]+?)\s*\)"
+    r"|(bucket|truncate)\(\s*([^,]+?)\s*,\s*(\d+)\s*\)"
+)
+
+
+def parse_partition_field(entry: str, columns: Collection[str]) -> tuple[str, str]:
+    """The column and the pyiceberg transform of a `partition_by` entry, which is a
+    column name or a transform of a column."""
+    match = _PARTITION_TRANSFORM_RE.fullmatch(entry.strip())
+    if entry in columns or match is None:
+        return entry, "identity"
+    unit, unit_column, name, column, size = match.groups()
+    return (unit_column, unit) if unit else (column, f"{name}[{size}]")
+
+
+def partition_fields(
+    metadata: TableMetadata,
+) -> dict[tuple[str, str], PartitionField]:
+    """The current partition fields by column and transform."""
+    schema = metadata.schema()
+    return {
+        (schema.find_column_name(field.source_id) or "", str(field.transform)): field
+        for field in metadata.spec().fields
+        if str(field.transform) != "void"
+    }
+
+
+def format_partition_field(column: str, transform: str) -> str:
+    """The `partition_by` entry of a partition field, see parse_partition_field."""
+    if transform == "identity":
+        return column
+    name, _, size = transform.rstrip("]").partition("[")
+    return f"{name}({column}, {size})" if size else f"{name}({column})"
+
+
 def _sync_partition_spec(transaction: Transaction, partition_by: list[str]) -> None:
-    current_fields = {field.name for field in transaction.table_metadata.spec().fields}
-    fields_to_remove = [name for name in current_fields if name not in partition_by]
-    fields_to_add = [col for col in partition_by if col not in current_fields]
+    from pyiceberg.transforms import parse_transform
+
+    metadata = transaction.table_metadata
+    current = partition_fields(metadata)
+    columns = metadata.schema().column_names
+    requested = [parse_partition_field(entry, columns) for entry in partition_by]
+    fields_to_remove = [f for key, f in current.items() if key not in requested]
+    fields_to_add = [key for key in requested if key not in current]
     if not fields_to_remove and not fields_to_add:
         return
     with transaction.update_spec() as update:
-        for name in fields_to_remove:
-            update.remove_field(name)
-        for col in fields_to_add:
-            update.add_identity(col)
+        for field in fields_to_remove:
+            update.remove_field(field.name)
+        for column, transform in fields_to_add:
+            if transform == "identity":
+                update.add_identity(column)
+            else:
+                update.add_field(column, parse_transform(transform))
