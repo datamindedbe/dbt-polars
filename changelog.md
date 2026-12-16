@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Reload a cached Iceberg table when its vended storage credentials are about to expire, so runs can last longer than the credentials.
+
 ## v0.6.1
 
 ### Implements
