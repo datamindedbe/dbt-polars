@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Replacing an Iceberg table with merge-on-read delete files, e.g. written by Trino or Spark, no longer fails with `Missing required files to delete`.
+
 ## v0.6.1
 
 ### Implements
