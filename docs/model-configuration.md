@@ -20,6 +20,15 @@ models:
     +file_format: parquet
 ```
 
+## Projects that also run on another adapter
+
+A model that sets a configuration dbt-polars doesn't know fails, because dbt-polars would otherwise ignore it silently. If the project also runs on another adapter, list that adapter's configurations in the profile:
+
+```yaml
+type: polars
+ignored_model_configs: [on_table_exists, view_security]
+```
+
 ## Overview
 
 The configurations below are specific to dbt-polars, or work differently than in other adapters.
