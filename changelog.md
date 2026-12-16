@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- Read Iceberg tables from the catalog's `s3.endpoint`, so S3-compatible storage such as MinIO works. Reads went to AWS before.
+
 ## v0.6.1
 
 ### Implements
