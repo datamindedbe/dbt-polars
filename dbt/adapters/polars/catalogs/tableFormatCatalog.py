@@ -214,6 +214,24 @@ class TableFormatCatalog(BaseCatalog):
             relation, df, keys, incremental_predicates, model_config
         )
 
+    def delete_insert_relation(
+        self,
+        relation: PolarsRelation,
+        df: pl.DataFrame,
+        keys: list[str],
+        incremental_predicates: list[str] | None = None,
+        allow_schema_evolution: bool = False,
+        model_config: dict | None = None,
+    ) -> None:
+        self.catalog_for_existing(relation).delete_insert_relation(
+            relation,
+            df,
+            keys,
+            incremental_predicates,
+            allow_schema_evolution,
+            model_config,
+        )
+
     def replace_window_relation(
         self,
         relation: PolarsRelation,

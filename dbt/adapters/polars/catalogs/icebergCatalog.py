@@ -580,6 +580,34 @@ class IcebergCatalog(BaseCatalog):
         self._commit(self._id(relation), delete_matched)
         self._invalidate_table_cache(self._id(relation))
 
+    def delete_insert_relation(
+        self,
+        relation: PolarsRelation,
+        df: pl.DataFrame,
+        keys: list[str],
+        incremental_predicates: list[str] | None = None,
+        allow_schema_evolution: bool = False,
+        model_config: dict | None = None,
+    ) -> None:
+        if incremental_predicates:
+            raise DbtRuntimeError(
+                "IcebergCatalog does not support incremental_predicates"
+            )
+        if df.is_empty():
+            self.append_relation(relation, df, allow_schema_evolution, model_config)
+            return
+        df = _cast_unsigned_to_signed(df)
+
+        def delete_insert(tbl: Table) -> None:
+            with tbl.transaction() as transaction:
+                if allow_schema_evolution:
+                    with transaction.update_schema() as update:
+                        update.union_by_name(df.to_arrow().schema)
+                overwrite_keys_and_append(tbl, transaction, tbl.io, keys, df, df)
+
+        self._commit(self._id(relation), delete_insert)
+        self._invalidate_table_cache(self._id(relation))
+
     def replace_window_relation(
         self,
         relation: PolarsRelation,

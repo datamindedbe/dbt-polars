@@ -1120,16 +1120,11 @@ class PolarsAdapter(BaseAdapter):
             collected_data = (
                 new_data.collect() if isinstance(new_data, pl.LazyFrame) else new_data
             )
-            catalog.delete_matched_relation(
+            catalog.delete_insert_relation(
                 relation,
                 collected_data,
                 keys,
                 incremental_predicates=incremental_predicates or None,
-                model_config=model_config,
-            )
-            catalog.append_relation(
-                relation,
-                collected_data,
                 allow_schema_evolution=allow_evolution,
                 model_config=model_config,
             )

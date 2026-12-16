@@ -44,6 +44,30 @@ class TestIcebergCatalog(CatalogTests):
 
         assert self.commits(catalog, relation) == commits
 
+    def test_delete_insert_commits_once(self, catalog):
+        relation = self.written_relation(catalog)
+        commits = self.commits(catalog, relation)
+        new_rows = pl.DataFrame(
+            {"id": [1, 1, 2], "name": ["b", "c", "d"], "age": [1] * 3}
+        )
+
+        catalog.delete_insert_relation(
+            relation, new_rows, ["id"], allow_schema_evolution=True
+        )
+
+        assert self.commits(catalog, relation) == commits + 1
+        table = catalog.get_relation(relation).sort("name").collect()
+        assert table.equals(new_rows)
+
+    def test_delete_insert_of_no_rows_keeps_the_table(self, catalog):
+        relation = self.written_relation(catalog)
+
+        catalog.delete_insert_relation(
+            relation, pl.DataFrame(schema={"id": pl.Int64, "name": pl.String}), ["id"]
+        )
+
+        assert catalog.get_relation(relation).collect().rows() == [(1, "a")]
+
     def test_only_changed_column_comments_are_committed(self, catalog):
         relation = self.written_relation(catalog)
         catalog.set_column_comments(relation, {"id": "Identifier.", "name": "Name."})

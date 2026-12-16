@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- The delete+insert strategy on Iceberg tables commits once, so readers never see the table without the replaced rows.
+
 ## v0.6.1
 
 ### Implements
