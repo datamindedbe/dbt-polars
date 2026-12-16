@@ -101,6 +101,12 @@ The following parameters are supported:
   `hive` or `glue`. It is a separate key because `type` is already used by
   dbt-polars.
 
+* `atomic_create` - (Optional) Set to `true` to commit a new table together with
+  its first rows. By default, dbt-polars first creates an empty table and then
+  adds the rows, so a first run that fails leaves an empty table behind. Defaults
+  to `false`, because some REST catalogs, such as Databricks Unity Catalog, don't
+  give storage credentials for a table that isn't created yet.
+
 * All other parameters - (Optional) Passed to `pyiceberg.catalog.load_catalog`,
   see the [pyiceberg docs](https://py.iceberg.apache.org/configuration/) for
   the options of each backend.

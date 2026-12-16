@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- `atomic_create` in the profile of an Iceberg catalog: a new table and its first rows are committed together, so a failed first run leaves no empty table.
+
 ## v0.6.1
 
 ### Implements

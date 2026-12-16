@@ -153,6 +153,8 @@ class IcebergCatalogConfig(CatalogConfig):
     All profile keys beyond `name` and `type` are passed through to
     pyiceberg's load_catalog, so any backend (REST, Glue, Hive, SQL, …)
     works by supplying the properties that backend requires.
+
+    With `atomic_create`, a new table and its first rows are committed together.
     """
 
     def __init__(
@@ -168,6 +170,7 @@ class IcebergCatalogConfig(CatalogConfig):
         self.name = name
         self.type = type
         self.schema = schema
+        self.atomic_create = bool(kwargs.pop("atomic_create", False))
         if pyiceberg_type is not None:
             kwargs = {"type": pyiceberg_type, **kwargs}
         self._catalog_properties: dict[str, object] = kwargs
@@ -403,6 +406,19 @@ class IcebergCatalog(BaseCatalog):
                     _replace_in_single_snapshot(transaction, tbl.io, data, model_config)
 
             self._commit(target_id, replace, data)
+        elif self.config.atomic_create:
+            create = self._catalog.create_table_transaction(
+                target_id, schema=arrow_schema
+            )
+            self._table_cache[target_id] = create._table
+
+            def create_with_data(tbl: Table) -> None:
+                with create:
+                    _sync_partition_spec(create, partition_by)
+                    _append_in_single_snapshot(create, tbl.io, data, model_config)
+
+            self._commit(target_id, create_with_data, data)
+            self._invalidate_table_cache(target_id)
         else:
             # Not create_table_transaction: Databricks Unity Catalog does not vend
             # storage credentials on a stage-create response, so writes to the
