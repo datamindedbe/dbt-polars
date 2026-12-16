@@ -166,6 +166,13 @@ class TableFormatCatalog(BaseCatalog):
     def get_partition_columns(self, relation: PolarsRelation) -> list[str]:
         return self.catalog_for_existing(relation).get_partition_columns(relation)
 
+    def normalize_partition_by(
+        self, relation: PolarsRelation, partition_by: list[str]
+    ) -> list[str]:
+        return self.catalog_for_existing(relation).normalize_partition_by(
+            relation, partition_by
+        )
+
     def truncate_relation(
         self, relation: PolarsRelation, model_config: dict | None = None
     ) -> None:

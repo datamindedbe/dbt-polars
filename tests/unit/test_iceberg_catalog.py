@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import polars as pl
 import pytest
 from dbt_common.exceptions import DbtRuntimeError
@@ -61,6 +63,39 @@ class TestIcebergCatalog(CatalogTests):
             "id": "Identifier.",
             "name": "Full name.",
         }
+
+    def test_partition_transforms(self, catalog):
+        relation = PolarsRelation.create(schema="docs", identifier="orders")
+        data = pl.DataFrame(
+            {
+                "id": [1, 2],
+                "name": ["aab", "abc"],
+                "at": [datetime(2026, 1, 1, 8), datetime(2026, 2, 1, 9)],
+            }
+        )
+        partition_by = ["day(at)", "bucket(id,4)", "truncate( name, 1 )"]
+        normalized = ["day(at)", "bucket(id, 4)", "truncate(name, 1)"]
+
+        catalog.write_relation(relation, data, partition_by)
+        assert catalog.get_partition_columns(relation) == normalized
+        assert catalog.normalize_partition_by(relation, partition_by) == normalized
+        specs = len(catalog._load_table(catalog._id(relation)).specs())
+
+        catalog.write_relation(relation, data.head(1), partition_by)
+        table = catalog._load_table(catalog._id(relation))
+        assert len(table.specs()) == specs
+        assert catalog.get_relation(relation).collect().equals(data.head(1))
+
+        catalog.merge_relation(relation, data, ["id"])
+        assert catalog.get_relation(relation).sort("id").collect().equals(data)
+
+        catalog.write_relation(relation, data, ["month(at)"])
+        assert catalog.get_partition_columns(relation) == ["month(at)"]
+
+    def test_partition_transform_of_unknown_column_raises(self, catalog):
+        relation = PolarsRelation.create(schema="docs", identifier="orders")
+        with pytest.raises(DbtRuntimeError, match="not found in model: at"):
+            catalog.write_relation(relation, pl.DataFrame({"id": [1]}), ["day(at)"])
 
     @pytest.mark.parametrize(
         "write",

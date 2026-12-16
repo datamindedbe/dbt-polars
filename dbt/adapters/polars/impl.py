@@ -1062,7 +1062,7 @@ class PolarsAdapter(BaseAdapter):
         catalog.validate_incremental_relation(relation, model_config)
         partition_by = _normalize_partition_by(partition_by)
         current_partitions = catalog.get_partition_columns(relation)
-        if current_partitions != partition_by:
+        if current_partitions != catalog.normalize_partition_by(relation, partition_by):
             raise DbtRuntimeError(
                 f"Relation {relation} is partitioned by {current_partitions!r}, but "
                 f"the model is configured with partition_by={partition_by!r}. "

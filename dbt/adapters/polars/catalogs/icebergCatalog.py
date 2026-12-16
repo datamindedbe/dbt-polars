@@ -21,8 +21,11 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     _sync_schema,
     _write_data_files,
     delete_rows_by_keys,
+    format_partition_field,
     overwrite_keys_and_append,
     overwrite_window_and_append,
+    parse_partition_field,
+    partition_fields,
 )
 from dbt.adapters.polars.compute_slots import compute_slots, releases_compute_slot
 from dbt.adapters.polars.relation import PolarsRelation
@@ -359,7 +362,16 @@ class IcebergCatalog(BaseCatalog):
 
     def get_partition_columns(self, relation: PolarsRelation) -> list[str]:
         tbl = self._load_table(self._id(relation))
-        return [f.name for f in tbl.spec().fields]
+        return [format_partition_field(*key) for key in partition_fields(tbl.metadata)]
+
+    def normalize_partition_by(
+        self, relation: PolarsRelation, partition_by: list[str]
+    ) -> list[str]:
+        columns = self._load_table(self._id(relation)).schema().column_names
+        return [
+            format_partition_field(*parse_partition_field(entry, columns))
+            for entry in partition_by
+        ]
 
     def write_relation(
         self,
@@ -380,7 +392,11 @@ class IcebergCatalog(BaseCatalog):
             if isinstance(data, pl.LazyFrame)
             else data.to_arrow().schema
         )
-        missing = [c for c in partition_by if c not in arrow_schema.names]
+        partition_columns = [
+            parse_partition_field(entry, arrow_schema.names)[0]
+            for entry in partition_by
+        ]
+        missing = [c for c in partition_columns if c not in arrow_schema.names]
         if missing:
             raise DbtRuntimeError(
                 f"partition_by column(s) not found in model: {', '.join(missing)}"

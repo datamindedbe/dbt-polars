@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- `partition_by` on Iceberg tables takes partition transforms, such as `day(ordered_at)` and `bucket(customer_id, 16)`. Incremental models can now also write to tables that another engine partitioned this way.
+
 ## v0.6.1
 
 ### Implements
