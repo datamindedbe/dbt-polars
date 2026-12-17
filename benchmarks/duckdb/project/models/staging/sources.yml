@@ -1,0 +1,25 @@
+sources:
+  - name: tpch
+    config:
+      # dbt-polars: read Parquet files from external.location, relative to the catalog root
+      file_format: parquet
+      # dbt-duckdb: read Parquet files from external_location
+      meta:
+        external_location: "read_parquet('{{ env_var('BENCH_DATA') }}/raw/{name}/*.parquet')"
+    tables:
+      - name: region
+        external: {location: raw/region/*.parquet}
+      - name: nation
+        external: {location: raw/nation/*.parquet}
+      - name: supplier
+        external: {location: raw/supplier/*.parquet}
+      - name: customer
+        external: {location: raw/customer/*.parquet}
+      - name: part
+        external: {location: raw/part/*.parquet}
+      - name: partsupp
+        external: {location: raw/partsupp/*.parquet}
+      - name: orders
+        external: {location: raw/orders/*.parquet}
+      - name: lineitem
+        external: {location: raw/lineitem/*.parquet}
