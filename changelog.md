@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.6.2
+
 ### Implements
 
 - [Iceberg Catalog] `atomic_create` in the profile commits a new table together with its first rows, so a failed first run leaves no empty table behind (#89).
