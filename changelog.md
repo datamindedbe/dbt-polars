@@ -5,8 +5,8 @@
 ### Maintenance
 
 - Build `dbt-polars` with hatchling, as the catalog packages do. This drops the `editable_mode = "compat"` setting for uv.
-- Declare `deltalake>=1.6.4`, the first version we tested with the merge options of #74. It was only pulled in through `polars[deltalake]`, which allows 1.0.0.
-- Split the dev dependency group into `test`, `lint` and `catalogs`.
+- Allow dbt-core 1.11.0 and 1.11.1; the tests pass with 1.11.0.
+- Split the dev dependency group into `test` and `lint`.
 - Lint with the ruff rules B, C4, PIE, RUF and SIM.
 
 ## v0.6.2
