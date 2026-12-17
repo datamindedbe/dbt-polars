@@ -75,5 +75,5 @@ def test_invalid_value_raises():
 def test_dtype_repr_is_valid_python(dtype):
     """get_fixture_sql writes str(dtype) into the fixture code."""
     namespace: dict = {}
-    exec("from polars.datatypes import *", namespace)  # noqa: S102
-    assert eval(str(dtype), namespace) == dtype  # noqa: S307
+    exec("from polars.datatypes import *", namespace)
+    assert eval(str(dtype), namespace) == dtype

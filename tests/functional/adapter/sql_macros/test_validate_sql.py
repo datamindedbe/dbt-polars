@@ -55,9 +55,11 @@ class BaseValidateSqlMethod:
         expected_exception: type[Exception],
     ) -> None:
         """Executes validate_sql on invalid SQL, expecting the exception."""
-        with pytest.raises(expected_exception=expected_exception) as excinfo:
-            with adapter.connection_named("test_invalid_sql_validation"):
-                adapter.validate_sql(invalid_sql)
+        with (
+            pytest.raises(expected_exception=expected_exception) as excinfo,
+            adapter.connection_named("test_invalid_sql_validation"),
+        ):
+            adapter.validate_sql(invalid_sql)
 
         # InvalidConnectionError is a subclass of DbtRuntimeError, so we have to handle
         # it separately.

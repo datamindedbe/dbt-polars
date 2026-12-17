@@ -5,6 +5,7 @@ import pytest
 from dbt.adapters.contracts.relation import RelationType
 from dbt_polars_catalog_local import LocalCatalog
 from dbt_polars_catalog_local.catalog import LocalCatalogConfig
+from deltalake.exceptions import SchemaMismatchError
 
 from dbt.adapters.polars.catalogs import PolarsRelation, WriteOperation
 
@@ -101,7 +102,7 @@ def test_empty_snapshot_delta_is_not_a_write(catalog, relation):
 def test_failed_write_skips_the_code_after_yield(catalog, relation):
     written(catalog, relation)
 
-    with pytest.raises(Exception):
+    with pytest.raises(SchemaMismatchError):
         catalog.append_relation(relation, pl.DataFrame({"id": ["not an int"]}))
 
     assert catalog.events == [("before", WriteOperation.APPEND)]

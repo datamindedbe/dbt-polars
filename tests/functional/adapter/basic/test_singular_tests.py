@@ -28,8 +28,6 @@ class BaseSingularTests:
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def test_singular_tests(self, project):
         # test command
         results = run_dbt(["test"], expect_pass=False)

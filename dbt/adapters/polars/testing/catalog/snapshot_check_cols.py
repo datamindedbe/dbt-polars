@@ -44,8 +44,6 @@ class BaseSnapshotCheckCols(PolarsProfileMixin):
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def test_snapshot_check_cols(self, project):
         # seed command
         results = run_dbt(["seed"])

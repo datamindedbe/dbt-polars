@@ -66,8 +66,6 @@ class BaseAdapterMethod(PolarsProfileMixin):
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     @pytest.fixture(scope="class")
     def equal_tables(self):
         return ["model", "expected"]

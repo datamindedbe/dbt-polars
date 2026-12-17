@@ -37,7 +37,7 @@ build-backend = "hatchling.build"
 [tool.hatch.metadata.hooks.custom]
 dependencies = [
     "azure-storage-file-datalake>=12.10.0",
-    "azure-identity>=1.0.0",
+    "azure-identity>=1.15.0",
     "requests>=2.0.0",
 ]
 

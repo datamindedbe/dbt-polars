@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Maintenance
+
+- Build `dbt-polars` with hatchling, as the catalog packages do. This drops the `editable_mode = "compat"` setting for uv.
+- Declare `deltalake>=1.6.4` (the first version tested with the merge options of #74) and bound `sqlglot<31`. Raise the floors of `azure-identity` (1.15) and `boto3` (1.34) in the catalogs. boto3 1.20 does not import on Python 3.13.
+- Split the dev dependency group into `test`, `lint` and `catalogs`.
+- Lint with the ruff rules B, C4, PIE, RUF and SIM.
+
 ## v0.6.2
 
 ### Implements

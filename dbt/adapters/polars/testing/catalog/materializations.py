@@ -47,8 +47,6 @@ class BaseSimpleMaterializations(PolarsProfileMixin):
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def test_base(self, project):
 
         # seed command

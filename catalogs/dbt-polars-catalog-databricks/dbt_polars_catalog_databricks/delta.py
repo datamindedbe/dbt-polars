@@ -291,7 +291,7 @@ class DatabricksDeltaCatalog(StorageCatalog):
                 dry_run=False,
                 full=True,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning(f"Could not clean up storage at {uri}: {exc}")
 
     # ── write / register ─────────────────────────────────────────────────────────
