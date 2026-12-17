@@ -9,13 +9,13 @@
 #     "polars",
 # ]
 #
-# [tool.uv]
-# # dbt's namespace packages need a compat editable install, as in the root pyproject.toml
-# config-settings = { editable_mode = "compat" }
+# [tool.uv.sources.dbt-polars]
+# path = "../.."
+# editable = true
 #
-# [tool.uv.sources]
-# dbt-polars = { path = "../..", editable = true }
-# dbt-polars-catalog-local = { path = "../../catalogs/dbt-polars-catalog-local", editable = true }
+# [tool.uv.sources.dbt-polars-catalog-local]
+# path = "../../catalogs/dbt-polars-catalog-local"
+# editable = true
 # ///
 """Benchmark dbt-polars against dbt-duckdb on the same dbt project and data.
 
