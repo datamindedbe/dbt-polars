@@ -16,6 +16,10 @@
 - [Iceberg Catalog] Delete+insert deletes and inserts in one commit, so readers never see the table without the replaced rows and a failure can no longer lose them (#88).
 - `datediff`, `dateadd` and `date_trunc` parse dates with an explicit format, so filters above them are pushed down to the scan again and models using them run faster on Polars 2. Strings in a format other than ISO `YYYY-MM-DD` are no longer accepted (#93).
 
+### Breaking
+
+- `datediff`, `dateadd` and `date_trunc` no longer accept text columns, and are about twice as fast. They take dates, timestamps and timestamps with a time zone, as in most other adapters, and use the local date of a timestamp with a time zone. Cast a text column first, e.g. `{{ datediff("cast(ordered_at as date)", "cast(shipped_at as date)", 'day') }}`. Quoted literals such as `'2024-01-31'` still work.
+
 ## v0.6.1
 
 ### Implements

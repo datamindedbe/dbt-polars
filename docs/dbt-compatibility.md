@@ -80,6 +80,20 @@ dbt-core publishes a list of  [cross-database macros](https://docs.getdbt.com/re
 
 Unsupported macros raise a compilation error. Use a [Python model](guides/python-models.md) for the same logic.
 
+### Date macros take dates and timestamps
+
+`datediff`, `dateadd` and `date_trunc` expect a date, a timestamp or a timestamp with a time zone, as in most other adapters. Text columns fail with an error from Polars, so cast them first:
+
+```sql
+-- date and timestamp columns work as they are
+{{ dbt.datediff('ordered_at', 'shipped_at', 'day') }}
+
+-- a text column needs a cast
+{{ dbt.datediff("cast(ordered_at as date)", "cast(shipped_at as date)", 'day') }}
+```
+
+Quoted literals such as `'2024-01-31'` are typed for you, and don't need a cast. For a timestamp with a time zone, the macros use its local date.
+
 ## dbt packages
 
 The table counts how many functions (macros and generic tests) of popular dbt packages work on dbt-polars.
