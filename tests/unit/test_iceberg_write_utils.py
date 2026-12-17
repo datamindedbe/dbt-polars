@@ -73,6 +73,7 @@ def scd_table(tmp_path):
 
 
 def test_dataframe_yields_single_batch():
+    pytest.importorskip("pyarrow")
     df = pl.DataFrame({"x": [1, 2, 3]})
     batches = list(_iter_arrow_batches(df, {}))
     assert len(batches) == 1
@@ -80,6 +81,7 @@ def test_dataframe_yields_single_batch():
 
 
 def test_empty_dataframe_yields_one_empty_batch():
+    pytest.importorskip("pyarrow")
     df = pl.DataFrame({"x": pl.Series([], dtype=pl.Int64)})
     batches = list(_iter_arrow_batches(df, {}))
     assert len(batches) == 1
@@ -87,6 +89,7 @@ def test_empty_dataframe_yields_one_empty_batch():
 
 
 def test_lazyframe_default_mode_streams_in_batches():
+    pytest.importorskip("pyarrow")
     # With a small batch_size, a LazyFrame is yielded as multiple Arrow batches
     # instead of one large block — keeps peak memory bounded for large datasets.
     lf = pl.LazyFrame({"x": list(range(10))})
@@ -97,6 +100,7 @@ def test_lazyframe_default_mode_streams_in_batches():
 
 
 def test_lazyframe_eager_mode_yields_one_batch():
+    pytest.importorskip("pyarrow")
     # write_mode="eager" collects everything first, so there is always
     # exactly one batch regardless of data size or batch_size setting.
     lf = pl.LazyFrame({"x": list(range(10))})

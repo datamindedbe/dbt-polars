@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking
+
+- `pyarrow` is no longer installed with `dbt-polars`; the `iceberg` extra installs it (`pyiceberg[pyarrow]`). This saves about 165 MB (583 MB to 418 MB for `pip install dbt-polars`). Python models that call `.to_pandas()` or `.to_arrow()` on a Polars frame need `pyarrow` in their own environment. Delta merges and snapshots pass the Polars frame to delta-rs directly instead of an Arrow table.
+
 ## v0.6.2
 
 ### Implements
