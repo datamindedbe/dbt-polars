@@ -1,10 +1,12 @@
 from datetime import datetime
+from types import SimpleNamespace
 
 import polars as pl
 import pytest
 
 from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     _append_in_single_snapshot,
+    _delete_current_data_files,
     _iter_arrow_batches,
     _replace_in_single_snapshot,
     _sync_partition_spec,
@@ -149,6 +151,33 @@ def test_replace_overwrites_existing_rows(iceberg_table):
 
     result = pl.from_arrow(iceberg_table.scan().to_arrow())
     assert result["id"].to_list() == [99]
+
+
+def test_replace_only_deletes_data_files():
+    """pyiceberg can't write delete files, so the manifests are stubs."""
+    manifest = pytest.importorskip("pyiceberg.manifest")
+
+    def stub_manifest(content, file):
+        entries = [SimpleNamespace(data_file=file)]
+        return SimpleNamespace(
+            content=content, fetch_manifest_entry=lambda io, discard_deleted: entries
+        )
+
+    snapshot = SimpleNamespace(
+        manifests=lambda io: [
+            stub_manifest(manifest.ManifestContent.DATA, "data.parquet"),
+            stub_manifest(manifest.ManifestContent.DELETES, "deletes.parquet"),
+        ]
+    )
+    transaction = SimpleNamespace(
+        table_metadata=SimpleNamespace(current_snapshot=lambda: snapshot)
+    )
+    deleted: list[str] = []
+    writer = SimpleNamespace(delete_data_file=deleted.append)
+
+    _delete_current_data_files(writer, transaction, io=None)
+
+    assert deleted == ["data.parquet"]
 
 
 def test_replace_on_empty_table_writes_rows(iceberg_table):
