@@ -69,17 +69,16 @@ fabric = ["dbt-polars-catalog-fabric"]
 snowflake = ["dbt-polars-catalog-snowflake", "dbt-polars[iceberg]"]
 
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
-[tool.setuptools.packages.find]
-include = ["dbt*"]
+[tool.hatch.build.targets.wheel]
+packages = ["dbt"]
 
-[tool.setuptools.package-data]
-"dbt.include.polars" = ["*.yml", "macros/*.sql", "macros/**/*.sql"]
+[tool.hatch.build.targets.sdist]
+include = ["/dbt", "/README.md"]
 
 [tool.uv]
-config-settings = { editable_mode = "compat" }
 exclude-newer = "3 days"
 
 [tool.uv.workspace]
