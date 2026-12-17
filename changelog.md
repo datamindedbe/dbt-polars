@@ -5,6 +5,7 @@
 ### Fixes
 
 - [Iceberg Catalog] Reads pass the catalog's `s3.endpoint`, so tables on S3-compatible storage such as MinIO can be read (#84).
+- [Iceberg Catalog] Replacing a table with merge-on-read delete files, e.g. written by Trino or Spark, no longer fails with `Missing required files to delete` (#86).
 
 ## v0.6.1
 
