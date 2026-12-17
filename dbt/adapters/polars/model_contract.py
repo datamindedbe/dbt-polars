@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 
 from dbt.adapters.events.logging import AdapterLogger
@@ -51,7 +51,7 @@ class RowGuard:
         return frame.map_batches(raise_on_violation, streamable=True)
 
     @contextmanager
-    def violations_reported(self) -> Iterator[None]:
+    def violations_reported(self) -> Generator[None]:
         """Re-raises a write that failed on a violation with a clear message.
 
         The guard's error can reach the caller wrapped, for example inside a
