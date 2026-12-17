@@ -104,8 +104,8 @@ The following parameters are supported:
 * `atomic_create` - (Optional) Set to `true` to commit a new table together with
   its first rows. By default, dbt-polars first creates an empty table and then
   adds the rows, so a first run that fails leaves an empty table behind. Defaults
-  to `false`, because some REST catalogs, such as Databricks Unity Catalog, don't
-  give storage credentials for a table that isn't created yet.
+  to `false`, because some REST catalogs, such as Databricks Unity Catalog and
+  Microsoft Fabric, can't write to a table that isn't created yet.
 
 * All other parameters - (Optional) Passed to `pyiceberg.catalog.load_catalog`,
   see the [pyiceberg docs](https://py.iceberg.apache.org/configuration/) for

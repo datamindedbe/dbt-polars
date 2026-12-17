@@ -23,6 +23,7 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     delete_rows_by_keys,
     overwrite_keys_and_append,
     overwrite_window_and_append,
+    raise_on_ambiguous_merge,
 )
 from dbt.adapters.polars.compute_slots import compute_slots, releases_compute_slot
 from dbt.adapters.polars.relation import PolarsRelation
@@ -34,6 +35,16 @@ if TYPE_CHECKING:
 logger = AdapterLogger("polars")
 
 COMMIT_ATTEMPTS = 4
+
+# Reload a table when its vended credentials expire within this many seconds
+CREDENTIAL_EXPIRY_MARGIN = 300
+
+# FileIO properties holding the expiry of vended credentials, in milliseconds
+CREDENTIAL_EXPIRY_PREFIXES = (
+    "s3.session-token-expires-at-ms",
+    "adls.sas-token-expires-at-ms.",
+    "gcs.oauth2.token-expires-at",
+)
 
 _UNSIGNED_TO_SIGNED: dict[type, type[pl.DataType]] = {
     pl.UInt8: pl.Int8,
@@ -77,6 +88,7 @@ _ICEBERG_TO_POLARS_STORAGE_OPTIONS: dict[str, str] = {
     "s3.secret-access-key": "aws_secret_access_key",
     "s3.session-token": "aws_session_token",
     "s3.region": "aws_region",
+    "s3.endpoint": "aws_endpoint_url",
 }
 
 # Matches adls.sas-token.<account>.dfs.core.windows.net (not the -expires-at-ms variant)
@@ -100,11 +112,21 @@ def _extract_vended_s3_region(io_props: dict, opts: dict) -> None:
         opts.setdefault("aws_region", io_props["client.region"])
 
 
-_SPECIAL_EXTRACTORS = [_extract_vended_sas, _extract_vended_s3_region]
+def _allow_http_endpoint(_io_props: dict, opts: dict) -> None:
+    # object_store refuses plain http unless it is told otherwise
+    if opts.get("aws_endpoint_url", "").startswith("http://"):
+        opts["aws_allow_http"] = "true"
+
+
+_SPECIAL_EXTRACTORS = [
+    _extract_vended_sas,
+    _extract_vended_s3_region,
+    _allow_http_endpoint,
+]
 
 
 def _storage_options(tbl: Table) -> dict[str, str] | None:
-    io_props: dict[str, str] = getattr(getattr(tbl, "io", None), "properties", {})
+    io_props = tbl.io.properties
     opts = {
         polars_key: io_props[iceberg_key]
         for iceberg_key, polars_key in _ICEBERG_TO_POLARS_STORAGE_OPTIONS.items()
@@ -113,6 +135,16 @@ def _storage_options(tbl: Table) -> dict[str, str] | None:
     for extractor in _SPECIAL_EXTRACTORS:
         extractor(io_props, opts)
     return opts or None
+
+
+def _credentials_expire_soon(tbl: Table) -> bool:
+    """Whether credentials vended with the table (nearly) expired."""
+    deadline = (time.time() + CREDENTIAL_EXPIRY_MARGIN) * 1000
+    return any(
+        int(value) < deadline
+        for key, value in tbl.io.properties.items()
+        if key.startswith(CREDENTIAL_EXPIRY_PREFIXES)
+    )
 
 
 def _scan_iceberg(tbl: Table) -> pl.LazyFrame:
@@ -170,7 +202,13 @@ class IcebergCatalogConfig(CatalogConfig):
         self.name = name
         self.type = type
         self.schema = schema
-        self.atomic_create = bool(kwargs.pop("atomic_create", False))
+        atomic_create = kwargs.pop("atomic_create", False)
+        if not isinstance(atomic_create, bool):
+            raise DbtRuntimeError(
+                f"Iceberg catalog '{name}': atomic_create must be true or false, "
+                f"got {atomic_create!r}. With env_var, use `| as_bool`."
+            )
+        self.atomic_create = atomic_create
         if pyiceberg_type is not None:
             kwargs = {"type": pyiceberg_type, **kwargs}
         self._catalog_properties: dict[str, object] = kwargs
@@ -210,6 +248,9 @@ class IcebergCatalog(BaseCatalog):
 
     def __init__(self, config: IcebergCatalogConfig, project_root: str) -> None:
         super().__init__(config)
+        # Commit a new table together with its first rows. Read here, because
+        # subclasses such as SnowflakeCatalog replace self.config.
+        self.atomic_create = config.atomic_create
         properties = dict(config._catalog_properties)
         for key, value in properties.items():
             if not isinstance(value, str):
@@ -241,10 +282,13 @@ class IcebergCatalog(BaseCatalog):
         return self._catalog_instance
 
     def _load_table(self, identifier: tuple[str, str]) -> Table:
-        """Return a cached Table, fetching from the catalog on first access."""
-        if identifier not in self._table_cache:
-            self._table_cache[identifier] = self._catalog.load_table(identifier)
-        return self._table_cache[identifier]
+        """Return a cached Table, fetching from the catalog on first access and when
+        the credentials vended with it expire."""
+        tbl = self._table_cache.get(identifier)
+
+        if tbl is None or _credentials_expire_soon(tbl):
+            tbl = self._table_cache[identifier] = self._catalog.load_table(identifier)
+        return tbl
 
     def _invalidate_table_cache(self, identifier: tuple[str, str]) -> None:
         self._table_cache.pop(identifier, None)
@@ -406,7 +450,7 @@ class IcebergCatalog(BaseCatalog):
                     _replace_in_single_snapshot(transaction, tbl.io, data, model_config)
 
             self._commit(target_id, replace, data)
-        elif self.config.atomic_create:
+        elif self.atomic_create:
             create = self._catalog.create_table_transaction(
                 target_id, schema=arrow_schema
             )
@@ -536,7 +580,9 @@ class IcebergCatalog(BaseCatalog):
 
             def merge(tbl: Table) -> None:
                 with tbl.transaction() as transaction:
-                    overwrite_keys_and_append(tbl, transaction, tbl.io, keys, df, df)
+                    overwrite_keys_and_append(
+                        tbl, transaction, tbl.io, keys, df, df, unique_keys=True
+                    )
 
             self._commit(identifier, merge)
             self._invalidate_table_cache(identifier)
@@ -552,6 +598,7 @@ class IcebergCatalog(BaseCatalog):
                     matched_existing = delete_rows_by_keys(
                         tbl, transaction, snapshot_writer, tbl.io, keys, df, counter
                     )
+                    raise_on_ambiguous_merge(matched_existing, df, keys)
                     matched_keys = matched_existing.select(keys)
                     updated_rows = _apply_partial_update(
                         matched_existing,
@@ -594,6 +641,34 @@ class IcebergCatalog(BaseCatalog):
                 )
 
         self._commit(self._id(relation), delete_matched)
+        self._invalidate_table_cache(self._id(relation))
+
+    def delete_insert_relation(
+        self,
+        relation: PolarsRelation,
+        df: pl.DataFrame,
+        keys: list[str],
+        incremental_predicates: list[str] | None = None,
+        allow_schema_evolution: bool = False,
+        model_config: dict | None = None,
+    ) -> None:
+        if incremental_predicates:
+            raise DbtRuntimeError(
+                "IcebergCatalog does not support incremental_predicates"
+            )
+        if df.is_empty():
+            self.append_relation(relation, df, allow_schema_evolution, model_config)
+            return
+        df = _cast_unsigned_to_signed(df)
+
+        def delete_insert(tbl: Table) -> None:
+            with tbl.transaction() as transaction:
+                if allow_schema_evolution:
+                    with transaction.update_schema() as update:
+                        update.union_by_name(df.to_arrow().schema)
+                overwrite_keys_and_append(tbl, transaction, tbl.io, keys, df, df)
+
+        self._commit(self._id(relation), delete_insert)
         self._invalidate_table_cache(self._id(relation))
 
     def replace_window_relation(

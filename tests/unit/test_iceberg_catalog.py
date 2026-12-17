@@ -35,6 +35,29 @@ class TestIcebergCatalog(CatalogTests):
             catalog._catalog.load_table(catalog._id(relation)).metadata.metadata_log
         )
 
+    @pytest.mark.parametrize("except_cols", [None, ["name"]])
+    def test_merge_rejects_several_new_rows_for_one_existing_row(
+        self, catalog, except_cols
+    ):
+        relation = self.written_relation(catalog)
+        duplicates = pl.DataFrame({"id": [1, 1], "name": ["b", "c"]})
+
+        with pytest.raises(DbtRuntimeError, match="several new rows"):
+            catalog.merge_relation(relation, duplicates, ["id"], except_cols)
+
+        assert catalog.get_relation(relation).collect().rows() == [(1, "a")]
+
+    def test_merge_inserts_several_new_rows_without_an_existing_row(self, catalog):
+        relation = self.written_relation(catalog)
+        new_rows = pl.DataFrame(
+            {"id": [2, 2, None, None], "name": ["b", "c", "d", "e"]}
+        )
+
+        catalog.merge_relation(relation, new_rows, ["id"])
+
+        names = catalog.get_relation(relation).select("name").collect()
+        assert sorted(names["name"]) == ["a", "b", "c", "d", "e"]
+
     def test_unchanged_comment_is_not_committed_again(self, catalog):
         relation = self.written_relation(catalog)
         catalog.set_relation_comment(relation, "Customers.")
@@ -43,6 +66,30 @@ class TestIcebergCatalog(CatalogTests):
         catalog.set_relation_comment(relation, "Customers.")
 
         assert self.commits(catalog, relation) == commits
+
+    def test_delete_insert_commits_once(self, catalog):
+        relation = self.written_relation(catalog)
+        commits = self.commits(catalog, relation)
+        new_rows = pl.DataFrame(
+            {"id": [1, 1, 2], "name": ["b", "c", "d"], "age": [1] * 3}
+        )
+
+        catalog.delete_insert_relation(
+            relation, new_rows, ["id"], allow_schema_evolution=True
+        )
+
+        assert self.commits(catalog, relation) == commits + 1
+        table = catalog.get_relation(relation).sort("name").collect()
+        assert table.equals(new_rows)
+
+    def test_delete_insert_of_no_rows_keeps_the_table(self, catalog):
+        relation = self.written_relation(catalog)
+
+        catalog.delete_insert_relation(
+            relation, pl.DataFrame(schema={"id": pl.Int64, "name": pl.String}), ["id"]
+        )
+
+        assert catalog.get_relation(relation).collect().rows() == [(1, "a")]
 
     def test_only_changed_column_comments_are_committed(self, catalog):
         relation = self.written_relation(catalog)

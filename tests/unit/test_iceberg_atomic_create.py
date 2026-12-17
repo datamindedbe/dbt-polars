@@ -1,5 +1,6 @@
 import polars as pl
 import pytest
+from dbt_common.exceptions import DbtRuntimeError
 
 from dbt.adapters.polars.catalogs import (
     PolarsRelation,
@@ -47,3 +48,24 @@ class TestAtomicCreate(CatalogTests):
         assert catalog.get_relation(relation).sort("id").collect().equals(data)
         snapshots = catalog._load_table(catalog._id(relation)).metadata.snapshots
         assert len(snapshots) == 1
+
+
+def iceberg_catalog(**kwargs):
+    config = resolve_catalog_plugin("iceberg").config_class(
+        name="catalog_test", type="iceberg", schema="unused", **kwargs
+    )
+    return create_catalog(config, "")
+
+
+@pytest.mark.parametrize(
+    "value, expected", [(None, False), (True, True), (False, False)]
+)
+def test_atomic_create_is_off_unless_enabled(value, expected):
+    kwargs = {} if value is None else {"atomic_create": value}
+    assert iceberg_catalog(**kwargs).atomic_create is expected
+
+
+@pytest.mark.parametrize("value", ["false", "true", 1])
+def test_atomic_create_must_be_a_bool(value):
+    with pytest.raises(DbtRuntimeError, match="atomic_create must be true or false"):
+        iceberg_catalog(atomic_create=value)

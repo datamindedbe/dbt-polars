@@ -4,7 +4,16 @@
 
 ### Implements
 
-- `atomic_create` in the profile of an Iceberg catalog: a new table and its first rows are committed together, so a failed first run leaves no empty table.
+- [Iceberg Catalog] `atomic_create` in the profile commits a new table together with its first rows, so a failed first run leaves no empty table behind (#89).
+- [Snowflake Catalog] New tables are committed together with their first rows, so a failed first run leaves no empty table behind (#89).
+
+### Fixes
+
+- [Iceberg Catalog] Reads pass the catalog's `s3.endpoint`, so tables on S3-compatible storage such as MinIO can be read (#84).
+- [Iceberg Catalog] Replacing a table with merge-on-read delete files, e.g. written by Trino or Spark, no longer fails with `Missing required files to delete` (#86).
+- [Iceberg Catalog] Merge fails when several new rows match the same existing row, as Delta merge does. Before, all of them were written and the `unique_key` was no longer unique (#87).
+- [Iceberg Catalog] Tables are reloaded from the catalog when their vended storage credentials are about to expire, so runs can last longer than the credentials (#85).
+- [Iceberg Catalog] Delete+insert deletes and inserts in one commit, so readers never see the table without the replaced rows and a failure can no longer lose them (#88).
 
 ## v0.6.1
 
