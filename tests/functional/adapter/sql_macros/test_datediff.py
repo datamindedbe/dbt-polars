@@ -1,5 +1,10 @@
-import pytest
+from datetime import date
 
+import polars as pl
+import pytest
+from dbt.tests.util import run_dbt
+
+from dbt.adapters.polars.testing.mixin import PolarsTestMixin
 from tests.functional.adapter.sql_macros.base_utils import BaseUtils
 from tests.functional.adapter.sql_macros.fixture_datediff import (
     models__test_datediff_sql,
@@ -127,3 +132,26 @@ class TestDateDiffTimezoneAware(BaseDateDiff):
             "test_datediff.yml": models__test_datediff_yml,
             "test_datediff.sql": models__test_datediff_timezone_sql,
         }
+
+
+class TestDateMacrosKeepFiltersPushedDown(PolarsTestMixin):
+    """A filter on a query using these macros must still reach the scan."""
+
+    def test_filter_is_pushed_down(self, project, tmp_path):
+        path = tmp_path / "dates.parquet"
+        pl.DataFrame(
+            {"a": [date(2020, 1, 1)], "b": [date(2020, 3, 1)], "n": [1]}
+        ).write_parquet(path)
+        expressions = [
+            "{{ datediff('a', 'b', 'day') }}",
+            "{{ datediff('a', 'b', 'month') }}",
+            "{{ date_trunc('month', 'a') }}",
+            "{{ date_trunc('quarter', 'a') }}",
+            "{{ dateadd('month', 'n', 'a') }}",
+        ]
+        columns = ", ".join(f"{e} as x{i}" for i, e in enumerate(expressions))
+        result = run_dbt(["compile", "--inline", f"select {columns}, a from t"])
+        compiled = result.results[0].node.compiled_code
+        query = f"select * from ({compiled}) where a > date '2020-06-01'"
+        plan = pl.SQLContext(t=pl.scan_parquet(path)).execute(query).explain()
+        assert not plan.lstrip().startswith("FILTER"), plan
