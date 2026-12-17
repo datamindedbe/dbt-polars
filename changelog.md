@@ -14,6 +14,7 @@
 - [Iceberg Catalog] Merge fails when several new rows match the same existing row, as Delta merge does. Before, all of them were written and the `unique_key` was no longer unique (#87).
 - [Iceberg Catalog] Tables are reloaded from the catalog when their vended storage credentials are about to expire, so runs can last longer than the credentials (#85).
 - [Iceberg Catalog] Delete+insert deletes and inserts in one commit, so readers never see the table without the replaced rows and a failure can no longer lose them (#88).
+- `datediff`, `date_trunc` and `dateadd` parse the local date with an explicit format instead of a string to date cast with an inferred format. This is faster, and filters on columns above these expressions are pushed down to the scans again.
 
 ## v0.6.1
 

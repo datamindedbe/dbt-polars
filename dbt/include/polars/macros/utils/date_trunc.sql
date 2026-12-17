@@ -9,7 +9,7 @@ cast({{ local_date }} - INTERVAL '1 day' * ((date_part('dow', {{ local_date }}) 
     {%- elif part == 'quarter' -%}
 cast(try_cast(concat(strftime({{ local_date }}, '%Y'), '-', lpad(cast(cast(floor((date_part('month', {{ local_date }}) - 1) / 3) * 3 + 1 as bigint) as varchar), 2, '0'), '-01') as date) as timestamp)
     {%- elif part in ('month', 'year') -%}
-cast(cast(strftime({{ local_date }}, '{{ "%Y-%m-01" if part == "month" else "%Y-01-01" }}') as date) as timestamp)
+cast(date(strftime({{ local_date }}, '{{ "%Y-%m-01" if part == "month" else "%Y-01-01" }}'), '%Y-%m-%d') as timestamp)
     {%- elif part in ('hour', 'minute') -%}
 cast(strftime(cast({{ date }} as timestamp), '{{ "%Y-%m-%dT%H:00:00" if part == "hour" else "%Y-%m-%dT%H:%M:00" }}') as timestamp)
     {%- elif not execute -%}
