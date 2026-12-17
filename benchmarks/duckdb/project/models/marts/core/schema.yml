@@ -1,0 +1,53 @@
+models:
+  - name: fct_line_items
+    columns:
+      - name: order_key
+        data_tests: [not_null]
+      - name: supplier_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_suppliers')
+                field: supplier_key
+      - name: part_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_parts')
+                field: part_key
+
+  - name: fct_orders
+    columns:
+      - name: order_key
+        data_tests: [unique, not_null]
+      - name: order_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [F, O, P]
+      - name: customer_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_key
+
+  - name: dim_customers
+    columns:
+      - name: customer_key
+        data_tests: [unique, not_null]
+      - name: value_tier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [inactive, bronze, silver, gold, platinum]
+
+  - name: dim_suppliers
+    columns:
+      - name: supplier_key
+        data_tests: [unique, not_null]
+
+  - name: dim_parts
+    columns:
+      - name: part_key
+        data_tests: [unique, not_null]

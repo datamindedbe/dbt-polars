@@ -1,0 +1,16 @@
+# Both targets read the same Parquet files from $BENCH_DATA/raw.
+# BENCH_THREADS sets dbt's threads for both adapters (default 1).
+benchmark:
+  target: polars
+  outputs:
+    polars:
+      type: polars
+      catalog_type: local
+      root: "{{ env_var('BENCH_DATA') }}"
+      schema: main
+      threads: "{{ env_var('BENCH_THREADS', '1') | int }}"
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('BENCH_DATA') }}/duckdb/benchmark.duckdb"
+      schema: main
+      threads: "{{ env_var('BENCH_THREADS', '1') | int }}"

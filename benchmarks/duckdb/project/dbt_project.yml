@@ -1,0 +1,20 @@
+name: benchmark
+version: "1.0.0"
+profile: benchmark
+
+model-paths: ["models"]
+test-paths: ["tests"]
+
+vars:
+  # Orders after this date are not loaded yet. The benchmark first builds with an
+  # earlier date, and then runs again without it to load the last month incrementally.
+  load_until: "9999-12-31"
+
+models:
+  benchmark:
+    staging:
+      +materialized: ephemeral
+    intermediate:
+      +materialized: ephemeral
+    marts:
+      +materialized: table

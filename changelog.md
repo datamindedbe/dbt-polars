@@ -16,6 +16,11 @@
 - [Iceberg Catalog] Delete+insert deletes and inserts in one commit, so readers never see the table without the replaced rows and a failure can no longer lose them (#88).
 - `datediff`, `dateadd` and `date_trunc` parse dates with an explicit format, so filters above them are pushed down to the scan again and models using them run faster on Polars 2. Strings in a format other than ISO `YYYY-MM-DD` are no longer accepted (#93).
 
+### Documentation
+
+- Add a reproducible benchmark against dbt-duckdb in `benchmarks/duckdb`: a chained, jaffle-shop-style dbt project with an incremental model on the official TPC-H data, and a [comparison page](docs/guides/duckdb-comparison.md) with its results.
+- The performance guide explains how to filter incremental models on a value looked up with `run_query` instead of a subquery, and how a merge condition on an unchanging column, such as a date, limits the rows delta-rs' merge reads.
+
 ## v0.6.1
 
 ### Implements
