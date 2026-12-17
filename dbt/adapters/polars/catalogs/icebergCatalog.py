@@ -36,6 +36,16 @@ logger = AdapterLogger("polars")
 
 COMMIT_ATTEMPTS = 4
 
+# Reload a table when its vended credentials expire within this many seconds
+CREDENTIAL_EXPIRY_MARGIN = 300
+
+# FileIO properties holding the expiry of vended credentials, in milliseconds
+CREDENTIAL_EXPIRY_PREFIXES = (
+    "s3.session-token-expires-at-ms",
+    "adls.sas-token-expires-at-ms.",
+    "gcs.oauth2.token-expires-at",
+)
+
 _UNSIGNED_TO_SIGNED: dict[type, type[pl.DataType]] = {
     pl.UInt8: pl.Int8,
     pl.UInt16: pl.Int16,
@@ -116,7 +126,7 @@ _SPECIAL_EXTRACTORS = [
 
 
 def _storage_options(tbl: Table) -> dict[str, str] | None:
-    io_props: dict[str, str] = getattr(getattr(tbl, "io", None), "properties", {})
+    io_props = tbl.io.properties
     opts = {
         polars_key: io_props[iceberg_key]
         for iceberg_key, polars_key in _ICEBERG_TO_POLARS_STORAGE_OPTIONS.items()
@@ -125,6 +135,16 @@ def _storage_options(tbl: Table) -> dict[str, str] | None:
     for extractor in _SPECIAL_EXTRACTORS:
         extractor(io_props, opts)
     return opts or None
+
+
+def _credentials_expire_soon(tbl: Table) -> bool:
+    """Whether credentials vended with the table (nearly) expired."""
+    deadline = (time.time() + CREDENTIAL_EXPIRY_MARGIN) * 1000
+    return any(
+        int(value) < deadline
+        for key, value in tbl.io.properties.items()
+        if key.startswith(CREDENTIAL_EXPIRY_PREFIXES)
+    )
 
 
 def _scan_iceberg(tbl: Table) -> pl.LazyFrame:
@@ -250,10 +270,13 @@ class IcebergCatalog(BaseCatalog):
         return self._catalog_instance
 
     def _load_table(self, identifier: tuple[str, str]) -> Table:
-        """Return a cached Table, fetching from the catalog on first access."""
-        if identifier not in self._table_cache:
-            self._table_cache[identifier] = self._catalog.load_table(identifier)
-        return self._table_cache[identifier]
+        """Return a cached Table, fetching from the catalog on first access and when
+        the credentials vended with it expire."""
+        tbl = self._table_cache.get(identifier)
+
+        if tbl is None or _credentials_expire_soon(tbl):
+            tbl = self._table_cache[identifier] = self._catalog.load_table(identifier)
+        return tbl
 
     def _invalidate_table_cache(self, identifier: tuple[str, str]) -> None:
         self._table_cache.pop(identifier, None)

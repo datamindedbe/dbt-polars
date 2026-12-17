@@ -15,7 +15,7 @@ IDENTIFIER = ("SCHEMA", "TABLE")
 
 class FakeCatalog:
     def load_table(self, identifier):
-        return SimpleNamespace(identifier=identifier)
+        return SimpleNamespace(identifier=identifier, io=SimpleNamespace(properties={}))
 
 
 def make_catalog(monkeypatch, sleeps: list | None = None) -> IcebergCatalog:
