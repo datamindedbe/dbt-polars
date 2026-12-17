@@ -23,6 +23,7 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     delete_rows_by_keys,
     overwrite_keys_and_append,
     overwrite_window_and_append,
+    raise_on_ambiguous_merge,
 )
 from dbt.adapters.polars.compute_slots import compute_slots, releases_compute_slot
 from dbt.adapters.polars.relation import PolarsRelation
@@ -531,7 +532,9 @@ class IcebergCatalog(BaseCatalog):
 
             def merge(tbl: Table) -> None:
                 with tbl.transaction() as transaction:
-                    overwrite_keys_and_append(tbl, transaction, tbl.io, keys, df, df)
+                    overwrite_keys_and_append(
+                        tbl, transaction, tbl.io, keys, df, df, unique_keys=True
+                    )
 
             self._commit(identifier, merge)
             self._invalidate_table_cache(identifier)
@@ -547,6 +550,7 @@ class IcebergCatalog(BaseCatalog):
                     matched_existing = delete_rows_by_keys(
                         tbl, transaction, snapshot_writer, tbl.io, keys, df, counter
                     )
+                    raise_on_ambiguous_merge(matched_existing, df, keys)
                     matched_keys = matched_existing.select(keys)
                     updated_rows = _apply_partial_update(
                         matched_existing,

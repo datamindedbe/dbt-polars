@@ -5,6 +5,8 @@ from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from dbt_common.exceptions import DbtRuntimeError
+
 import polars as pl
 from dbt.adapters.polars.utils import first_day_from, in_time_range
 
@@ -249,6 +251,24 @@ def delete_rows_by_keys(
     )
 
 
+def raise_on_ambiguous_merge(
+    matched_rows: pl.DataFrame, new_rows: pl.DataFrame, keys: list[str]
+) -> None:
+    """Raise when several new rows match the same existing row, as a Delta merge
+    does: which of them is the updated row is undefined."""
+    matched_keys = matched_rows.select(keys)
+    new_keys = new_rows.select(keys).cast({k: matched_keys.schema[k] for k in keys})
+    ambiguous = new_keys.filter(new_keys.is_duplicated()).join(
+        matched_keys, on=keys, how="semi"
+    )
+    if not ambiguous.is_empty():
+        raise DbtRuntimeError(
+            f"Merge on {', '.join(keys)} found several new rows for the same "
+            f"existing row, e.g. for {ambiguous.row(0, named=True)}. "
+            "Make the unique_key unique in the model."
+        )
+
+
 def window_prune_filter(field_type: Any, event_time: str, start, end):
     """File-pruning predicate for `[start, end)` on a date or timestamp field; a
     superset of the rows in the window."""
@@ -312,18 +332,23 @@ def overwrite_keys_and_append(
     keys: list[str],
     key_rows: pl.DataFrame,
     new_rows: pl.DataFrame,
+    unique_keys: bool = False,
 ) -> None:
     """Single-snapshot alternative to Transaction.delete() + append().
 
     Transaction.delete() + append() stages 2-3 Iceberg snapshots; Databricks
     Unity Catalog rejects commits with more than one snapshot. This function
     combines both operations into one update_snapshot().overwrite() context.
+
+    With `unique_keys`, more than one row of `key_rows` for an existing row raises.
     """
     counter = itertools.count(0)
     with transaction.update_snapshot().overwrite() as snapshot_writer:
-        delete_rows_by_keys(
+        deleted_rows = delete_rows_by_keys(
             tbl, transaction, snapshot_writer, io, keys, key_rows, counter
         )
+        if unique_keys:
+            raise_on_ambiguous_merge(deleted_rows, key_rows, keys)
         _write_data_files(
             snapshot_writer, transaction, io, new_rows, {}, counter=counter
         )
