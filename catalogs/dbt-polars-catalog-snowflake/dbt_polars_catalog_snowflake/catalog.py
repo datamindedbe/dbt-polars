@@ -72,3 +72,5 @@ class SnowflakeCatalog(IcebergCatalog):
     def __init__(self, config: SnowflakeCatalogConfig, project_root: str) -> None:
         super().__init__(config.iceberg_config(), project_root)
         self.config = config
+        # Horizon writes to a staged table, so new tables are created atomically
+        self.atomic_create = True

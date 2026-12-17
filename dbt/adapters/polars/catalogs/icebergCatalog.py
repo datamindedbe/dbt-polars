@@ -185,6 +185,8 @@ class IcebergCatalogConfig(CatalogConfig):
     All profile keys beyond `name` and `type` are passed through to
     pyiceberg's load_catalog, so any backend (REST, Glue, Hive, SQL, …)
     works by supplying the properties that backend requires.
+
+    With `atomic_create`, a new table and its first rows are committed together.
     """
 
     def __init__(
@@ -200,6 +202,13 @@ class IcebergCatalogConfig(CatalogConfig):
         self.name = name
         self.type = type
         self.schema = schema
+        atomic_create = kwargs.pop("atomic_create", False)
+        if not isinstance(atomic_create, bool):
+            raise DbtRuntimeError(
+                f"Iceberg catalog '{name}': atomic_create must be true or false, "
+                f"got {atomic_create!r}. With env_var, use `| as_bool`."
+            )
+        self.atomic_create = atomic_create
         if pyiceberg_type is not None:
             kwargs = {"type": pyiceberg_type, **kwargs}
         self._catalog_properties: dict[str, object] = kwargs
@@ -239,6 +248,9 @@ class IcebergCatalog(BaseCatalog):
 
     def __init__(self, config: IcebergCatalogConfig, project_root: str) -> None:
         super().__init__(config)
+        # Commit a new table together with its first rows. Read here, because
+        # subclasses such as SnowflakeCatalog replace self.config.
+        self.atomic_create = config.atomic_create
         properties = dict(config._catalog_properties)
         for key, value in properties.items():
             if not isinstance(value, str):
@@ -438,6 +450,19 @@ class IcebergCatalog(BaseCatalog):
                     _replace_in_single_snapshot(transaction, tbl.io, data, model_config)
 
             self._commit(target_id, replace, data)
+        elif self.atomic_create:
+            create = self._catalog.create_table_transaction(
+                target_id, schema=arrow_schema
+            )
+            self._table_cache[target_id] = create._table
+
+            def create_with_data(tbl: Table) -> None:
+                with create:
+                    _sync_partition_spec(create, partition_by)
+                    _append_in_single_snapshot(create, tbl.io, data, model_config)
+
+            self._commit(target_id, create_with_data, data)
+            self._invalidate_table_cache(target_id)
         else:
             # Not create_table_transaction: Databricks Unity Catalog does not vend
             # storage credentials on a stage-create response, so writes to the

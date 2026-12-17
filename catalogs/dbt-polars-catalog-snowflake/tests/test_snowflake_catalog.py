@@ -49,6 +49,10 @@ def test_properties_point_to_horizon():
     assert properties["header.X-Iceberg-Access-Delegation"] == "vended-credentials"
 
 
+def test_new_tables_are_created_atomically():
+    assert make_catalog().atomic_create is True
+
+
 def test_other_profile_keys_go_to_pyiceberg():
     properties = make_catalog(
         credential="pat", scope="session:role:OTHER"

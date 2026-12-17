@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Implements
+
+- [Iceberg Catalog] `atomic_create` in the profile commits a new table together with its first rows, so a failed first run leaves no empty table behind (#89).
+- [Snowflake Catalog] New tables are committed together with their first rows, so a failed first run leaves no empty table behind (#89).
+
 ### Fixes
 
 - [Iceberg Catalog] Reads pass the catalog's `s3.endpoint`, so tables on S3-compatible storage such as MinIO can be read (#84).
