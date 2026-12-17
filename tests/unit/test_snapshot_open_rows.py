@@ -130,3 +130,55 @@ def test_configured_column_names(collected_heights):
     assert max(collected_heights) <= OPEN_KEYS
     assert rows_to_close["id"].to_list() == [1]
     assert rows_to_insert["id"].to_list() == [1]
+
+
+@pytest.fixture(params=["delta", "iceberg"])
+def real_catalog(request, tmp_path):
+    """A real catalog, to check that its scan supports the filter on open rows."""
+    from dbt.adapters.polars.catalogs import create_catalog, resolve_catalog_plugin
+
+    if request.param == "iceberg":
+        pytest.importorskip("pyiceberg")
+        config = resolve_catalog_plugin("iceberg").config_class(
+            name="snapshots",
+            type="iceberg",
+            schema="unused",
+            pyiceberg_type="sql",
+            uri=f"sqlite:///{tmp_path}/catalog.db",
+            warehouse=f"file://{tmp_path}/warehouse",
+        )
+    else:
+        config = resolve_catalog_plugin("local").config_class(
+            name="snapshots", type="local", schema="main", root=str(tmp_path)
+        )
+    return create_catalog(config, str(tmp_path))
+
+
+def test_snapshot_of_a_real_catalog(real_catalog):
+    from dbt.adapters.polars.catalogs import PolarsRelation
+
+    relation = PolarsRelation.create(schema="docs", identifier="customers_snapshot")
+    real_catalog.write_relation(relation, snapshot_table(), [])
+
+    PolarsAdapter._snapshot_apply_scd2(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        real_catalog,
+        relation,
+        source({3}, {50}),
+        "id",
+        "timestamp",
+        "updated_at",
+        None,
+        "ignore",
+        NOW,
+        {},
+        None,
+    )
+
+    table = real_catalog.get_relation(relation).collect()
+    open_rows = table.filter(pl.col("dbt_valid_to").is_null())
+    assert table.height == OPEN_KEYS * (HISTORY + 1) + 2  # one new version, one new key
+    assert open_rows.height == OPEN_KEYS + 1
+    assert open_rows.filter(pl.col("id") == 3)["value"].to_list() == ["changed"]
+    closed = table.filter((pl.col("id") == 3) & (pl.col("value") == "current"))
+    assert closed["dbt_valid_to"].to_list() == [NEW]
