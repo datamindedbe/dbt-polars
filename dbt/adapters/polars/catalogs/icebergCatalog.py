@@ -78,6 +78,7 @@ _ICEBERG_TO_POLARS_STORAGE_OPTIONS: dict[str, str] = {
     "s3.secret-access-key": "aws_secret_access_key",
     "s3.session-token": "aws_session_token",
     "s3.region": "aws_region",
+    "s3.endpoint": "aws_endpoint_url",
 }
 
 # Matches adls.sas-token.<account>.dfs.core.windows.net (not the -expires-at-ms variant)
@@ -101,7 +102,17 @@ def _extract_vended_s3_region(io_props: dict, opts: dict) -> None:
         opts.setdefault("aws_region", io_props["client.region"])
 
 
-_SPECIAL_EXTRACTORS = [_extract_vended_sas, _extract_vended_s3_region]
+def _allow_http_endpoint(_io_props: dict, opts: dict) -> None:
+    # object_store refuses plain http unless it is told otherwise
+    if opts.get("aws_endpoint_url", "").startswith("http://"):
+        opts["aws_allow_http"] = "true"
+
+
+_SPECIAL_EXTRACTORS = [
+    _extract_vended_sas,
+    _extract_vended_s3_region,
+    _allow_http_endpoint,
+]
 
 
 def _storage_options(tbl: Table) -> dict[str, str] | None:

@@ -41,10 +41,16 @@ def _iter_arrow_batches(
 def _delete_current_data_files(
     snapshot_writer: _SnapshotProducer[Any], transaction: Transaction, io: FileIO
 ) -> None:
+    from pyiceberg.manifest import ManifestContent
+
     snapshot = transaction.table_metadata.current_snapshot()
     if snapshot is None:
         return
     for manifest in snapshot.manifests(io):
+        # Delete files written by other engines (merge-on-read) can't be removed with
+        # pyiceberg. They don't apply to data files added after them.
+        if manifest.content != ManifestContent.DATA:
+            continue
         for entry in manifest.fetch_manifest_entry(io, discard_deleted=True):
             snapshot_writer.delete_data_file(entry.data_file)
 

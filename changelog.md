@@ -4,7 +4,9 @@
 
 ### Fixes
 
-- An Iceberg merge raises when several new rows match the same existing row, as a Delta merge does. It wrote all of them before.
+- [Iceberg Catalog] Reads pass the catalog's `s3.endpoint`, so tables on S3-compatible storage such as MinIO can be read (#84).
+- [Iceberg Catalog] Replacing a table with merge-on-read delete files, e.g. written by Trino or Spark, no longer fails with `Missing required files to delete` (#86).
+- [Iceberg Catalog] Merge fails when several new rows match the same existing row, as Delta merge does. Before, all of them were written and the `unique_key` was no longer unique (#87).
 
 ## v0.6.1
 
