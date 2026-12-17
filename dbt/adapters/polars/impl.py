@@ -526,7 +526,7 @@ class PolarsAdapter(BaseAdapter):
                 continue
             try:
                 source_external_location(
-                    str(relation_config.identifier),
+                    relation_config.identifier,
                     {k: v for k, v in external.to_dict().items() if v is not None},
                 )
                 external_location_sources.append(
@@ -543,7 +543,7 @@ class PolarsAdapter(BaseAdapter):
         for database, schema in used_schemas:
             try:
                 storage_catalog = self.get_storage_catalog(database)
-                schema_relation = self.Relation.create(
+                schema_relation = PolarsRelation.create(
                     database=database, schema=schema, catalog=database
                 )
                 for _relation in storage_catalog.list_relations_without_caching(

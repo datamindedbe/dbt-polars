@@ -53,7 +53,7 @@ dev = [
     "types-pyyaml>=6.0.12.20260518",
     "azure-identity>=1.25.3",
     "ruff==0.15.19",
-    "mypy==2.4.1",
+    "pyrefly==1.5.3",
     "prek>=0.4.5",
 ]
 
@@ -125,8 +125,9 @@ testpaths = [
     "catalogs/*/tests",
 ]
 
-[tool.mypy]
-namespace_packages = true
-ignore_missing_imports = true
-show_error_codes = true
-files = ["dbt", "catalogs/*/dbt_polars_catalog_*"]
+[tool.pyrefly]
+project-includes = ["dbt", "catalogs/*/dbt_polars_catalog_*"]
+# Typed as strictly as mypy was. A stricter preset ("default") reports mostly the loose
+# types of dbt-core and of untyped dicts, not bugs.
+preset = "legacy"
+ignore-missing-imports = ["*"]
