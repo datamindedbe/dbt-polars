@@ -27,7 +27,6 @@ dependencies = [
     "dbt-adapters>=1.23.0,<2",
     "dbt-common>=1.0.0,<2",
     "dbt-core>=1.11.2,<2",
-    "dbt-polars-catalog-local",
     "polars[deltalake,pyarrow]>=1.44.1",
     "sqlglot>=27.0.0",
     "sqlparse>=0.5.5",
@@ -86,7 +85,6 @@ exclude-newer = "3 days"
 members = ["catalogs/*"]
 
 [tool.uv.sources]
-dbt-polars-catalog-local = { workspace = true }
 dbt-polars-catalog-s3 = { workspace = true }
 dbt-polars-catalog-azure = { workspace = true }
 dbt-polars-catalog-databricks = { workspace = true }

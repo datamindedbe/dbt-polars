@@ -16,6 +16,10 @@ from dbt.adapters.polars.catalogs.icebergCatalog import (
     IcebergCatalog,
     IcebergCatalogConfig,
 )
+from dbt.adapters.polars.catalogs.localCatalog import (
+    LocalCatalog,
+    LocalCatalogConfig,
+)
 from dbt.adapters.polars.catalogs.storageCatalog import (
     StorageCatalog,
     WriteOperation,
@@ -37,6 +41,8 @@ __all__ = [
     "CatalogPlugin",
     "IcebergCatalog",
     "IcebergCatalogConfig",
+    "LocalCatalog",
+    "LocalCatalogConfig",
     "PolarsRelation",
     "StorageCatalog",
     "TableFormatCatalog",
@@ -64,6 +70,7 @@ class CatalogPlugin:
 
 BUILTIN_CATALOGS: dict[str, CatalogPlugin] = {
     "iceberg": CatalogPlugin(IcebergCatalogConfig, IcebergCatalog),
+    "local": CatalogPlugin(LocalCatalogConfig, LocalCatalog),
 }
 
 

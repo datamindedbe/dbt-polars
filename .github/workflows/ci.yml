@@ -111,7 +111,6 @@ jobs:
       - name: Install dbt-polars from this checkout
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/wheels" .
-          uv build --wheel --out-dir "$RUNNER_TEMP/wheels" catalogs/dbt-polars-catalog-local
           cd "$RUNNER_TEMP/project"
           uv sync --python 3.12
           uv pip install --reinstall "$RUNNER_TEMP"/wheels/*.whl
