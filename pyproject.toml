@@ -28,7 +28,7 @@ dependencies = [
     "dbt-common>=1.0.0,<2",
     "dbt-core>=1.11.2,<2",
     "dbt-polars-catalog-local",
-    "polars[deltalake,pyarrow]>=1.44.1",
+    "polars[deltalake]>=1.44.1",
     "sqlglot>=27.0.0",
     "sqlparse>=0.5.5",
 ]
@@ -61,7 +61,7 @@ dev = [
 [project.optional-dependencies]
 # Pinned: iceberg_write_utils.py uses private pyiceberg APIs
 # Test with each new adapter version to see if pyiceberg can be upgraded
-iceberg = ["pyiceberg[sql-sqlite, adlfs]==0.12.0"]
+iceberg = ["pyiceberg[pyarrow, sql-sqlite, adlfs]==0.12.0"]
 s3 = ["dbt-polars-catalog-s3"]
 azure = ["dbt-polars-catalog-azure"]
 databricks = ["dbt-polars-catalog-databricks"]

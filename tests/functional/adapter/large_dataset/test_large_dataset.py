@@ -4,7 +4,6 @@ import time
 from pathlib import Path
 
 import polars as pl
-import pyarrow as pa
 import pytest
 from dbt.tests.util import run_dbt
 from deltalake import write_deltalake
@@ -131,7 +130,7 @@ class TestPythonModelOOM(PolarsTestMixin):
         # The first write_deltalake call starts its thread pool; without this
         # the thread-stack memory would be charged against the budget we measure.
         with tempfile.TemporaryDirectory() as warm_dir:
-            write_deltalake(warm_dir, pa.table({"x": pa.array([1])}), mode="overwrite")
+            write_deltalake(warm_dir, pl.DataFrame({"x": [1]}), mode="overwrite")
 
         _assert_streaming_memory(project)
 
