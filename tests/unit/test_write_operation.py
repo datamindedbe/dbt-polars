@@ -3,10 +3,13 @@ from contextlib import contextmanager
 import polars as pl
 import pytest
 from dbt.adapters.contracts.relation import RelationType
-from dbt_polars_catalog_local import LocalCatalog
-from dbt_polars_catalog_local.catalog import LocalCatalogConfig
 
-from dbt.adapters.polars.catalogs import PolarsRelation, WriteOperation
+from dbt.adapters.polars.catalogs import (
+    LocalCatalog,
+    LocalCatalogConfig,
+    PolarsRelation,
+    WriteOperation,
+)
 
 
 class RecordingCatalog(LocalCatalog):

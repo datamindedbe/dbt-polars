@@ -1,7 +1,7 @@
 # Reference implementation used by the template's CI in place of the generated stubs
 from dataclasses import dataclass
 
-from dbt_polars_catalog_local import LocalCatalog, LocalCatalogConfig
+from dbt.adapters.polars.catalogs import LocalCatalog, LocalCatalogConfig
 
 
 @dataclass

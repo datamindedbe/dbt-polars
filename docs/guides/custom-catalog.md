@@ -73,7 +73,7 @@ For backends that don't store Delta tables or files, extend `BaseCatalog` instea
 
 Most methods receive a `PolarsRelation` with a `schema` and `identifier`. Read its format with `file_format_of(relation)`, which defaults to `delta`. All methods must agree on one storage layout, such as `<root>/<schema>/<identifier>`. Threads share the catalog, so methods can run concurrently.
 
-The examples are simplified from the [local](https://github.com/datamindedbe/dbt-polars/tree/main/catalogs/dbt-polars-catalog-local) and [Azure](https://github.com/datamindedbe/dbt-polars/tree/main/catalogs/dbt-polars-catalog-azure) catalogs.
+The examples are simplified from the [local](https://github.com/datamindedbe/dbt-polars/blob/main/dbt/adapters/polars/catalogs/localCatalog.py) and [Azure](https://github.com/datamindedbe/dbt-polars/tree/main/catalogs/dbt-polars-catalog-azure) catalogs.
 
 :::info
 A relation is dbt-core's terminology for a model. When implementing these methods, relation most often means table.

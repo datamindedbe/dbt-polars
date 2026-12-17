@@ -4,11 +4,11 @@ from dataclasses import dataclass
 
 import pytest
 from dbt_common.exceptions import DbtRuntimeError
-from dbt_polars_catalog_local import LocalCatalog
 
 from dbt.adapters.polars.catalogs import (
     BUILTIN_CATALOGS,
     CatalogConfig,
+    LocalCatalog,
     create_catalog,
     resolve_catalog_plugin,
 )

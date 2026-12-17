@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking
+
+- The `local` catalog is part of `dbt-polars` now; the package `dbt-polars-catalog-local` is gone. Profiles with `type: local` need no change. Code that imported `dbt_polars_catalog_local` must import `LocalCatalog` and `LocalCatalogConfig` from `dbt.adapters.polars.catalogs`. This also removes the circular dependency between the two packages.
+
 ## v0.6.2
 
 ### Implements
