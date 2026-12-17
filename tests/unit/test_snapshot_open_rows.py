@@ -31,7 +31,7 @@ class FakeCatalog:
 
 def snapshot_table(valid_to: str = "dbt_valid_to") -> pl.DataFrame:
     """For each of 10 keys: 99 closed versions and one open version."""
-    rows = []
+    rows: list[tuple] = []
     for key in range(OPEN_KEYS):
         for version in range(HISTORY):
             rows.append((key, f"v{version}", MID, OLD, MID))
