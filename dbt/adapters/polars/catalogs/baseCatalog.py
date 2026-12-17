@@ -146,6 +146,22 @@ class BaseCatalog(ABC):
         model_config: dict | None = None,
     ) -> None: ...
 
+    def delete_insert_relation(
+        self,
+        relation: PolarsRelation,
+        df: pl.DataFrame,
+        keys: list[str],
+        incremental_predicates: list[str] | None = None,
+        allow_schema_evolution: bool = False,
+        model_config: dict | None = None,
+    ) -> None:
+        """Replaces the rows whose `keys` match a row of `df` with `df`. Override this
+        when the catalog can do it in one commit."""
+        self.delete_matched_relation(
+            relation, df, keys, incremental_predicates, model_config
+        )
+        self.append_relation(relation, df, allow_schema_evolution, model_config)
+
     def replace_window_relation(
         self,
         relation: PolarsRelation,
