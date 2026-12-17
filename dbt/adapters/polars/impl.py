@@ -975,7 +975,8 @@ class PolarsAdapter(BaseAdapter):
                 existing_data = existing_data.with_columns(
                     [pl.lit(None).cast(new_schema[col]).alias(col) for col in added]
                 )
-            synced_data = pl.concat([existing_data.select(new_cols), new_data.lazy()])
+            synced_lazy = pl.concat([existing_data.select(new_cols), new_data.lazy()])
+            synced_data: pl.LazyFrame | pl.DataFrame = synced_lazy
             # A file format is overwritten in place, so it can't be read while written
             if relation.file_format not in (None, "delta"):
                 logger.warning(
@@ -983,7 +984,7 @@ class PolarsAdapter(BaseAdapter):
                     f"file_format='{relation.file_format}' reads the whole table "
                     "into memory. Use file_format='delta' to avoid this."
                 )
-                synced_data = synced_data.collect()
+                synced_data = synced_lazy.collect()
             catalog.write_relation(relation, synced_data, partition_by, model_config)
             return None, False
 

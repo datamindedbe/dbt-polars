@@ -181,4 +181,4 @@ jobs:
         run: uv sync --exclude-newer false
 
       - name: mypy
-        run: uv run --exclude-newer false mypy
+        run: uv run --exclude-newer false --with mypy==2.4.1 mypy
