@@ -26,26 +26,26 @@ Each run has two phases, each a `dbt build` in a new process:
 
 ### Results
 
-Each time is the median of three runs. It includes dbt start-up and parsing, which take about 4 seconds for both adapters. Peak memory is the maximum resident memory of the dbt process over both phases. Output is the size of the tables after the incremental build.
+Each time is the median of three runs. It includes dbt start-up and parsing, which are the same for both adapters. Peak memory is the maximum resident memory of the dbt process over both phases. Output is the size of the tables after the incremental build.
 
 | Scale | Line items | Input | Adapter | Initial build | Incremental build | Peak memory | Output |
 |---|---|---|---|---|---|---|---|
-| 0.1 | 600k | 31 MB | dbt-polars | 6.1 s | 5.8 s | 0.7 GB | 43 MB |
-| | | | dbt-duckdb | 6.7 s | 6.2 s | 0.5 GB | 41 MB |
-| 1 | 6M | 345 MB | dbt-polars | 14.1 s | 10.3 s | 1.7 GB | 456 MB |
-| | | | dbt-duckdb | 12.2 s | 9.3 s | 1.1 GB | 343 MB |
-| 2 | 12M | 706 MB | dbt-polars | 22.8 s | 15.5 s | 2.8 GB | 931 MB |
-| | | | dbt-duckdb | 19.0 s | 13.0 s | 2.0 GB | 691 MB |
-| 4 | 24M | 1447 MB | dbt-polars | 41.5 s | 27.0 s | 3.4 GB | 1875 MB |
-| | | | dbt-duckdb | 33.1 s | 22.1 s | 3.7 GB | 1392 MB |
+| 0.1 | 600k | 31 MB | dbt-polars | 6.0 s | 5.8 s | 0.8 GB | 43 MB |
+| | | | dbt-duckdb | 6.3 s | 6.1 s | 0.6 GB | 38 MB |
+| 1 | 6M | 345 MB | dbt-polars | 9.1 s | 7.7 s | 2.3 GB | 462 MB |
+| | | | dbt-duckdb | 7.5 s | 7.2 s | 1.8 GB | 343 MB |
+| 2 | 12M | 706 MB | dbt-polars | 12.0 s | 9.5 s | 3.7 GB | 945 MB |
+| | | | dbt-duckdb | 9.8 s | 9.2 s | 2.8 GB | 707 MB |
+| 4 | 24M | 1447 MB | dbt-polars | 20.4 s | 14.1 s | 6.3 GB | 1909 MB |
+| | | | dbt-duckdb | 14.1 s | 11.9 s | 4.0 GB | 1435 MB |
 
-Both adapters produced the same 12 tables at every scale: all rows at scale 0.1, and the row counts and column sums at larger scales. The benchmark ran on a machine with 2 cores of an Intel Xeon Platinum 8573C and 7.5 GB of memory, with Python 3.12, dbt-core 1.12.8, dbt-polars 0.6.1 with Polars 2.2.0, and dbt-duckdb 1.11.1 with DuckDB 2.0.1. Both adapters ran with their default settings and `threads: 1`.
+Both adapters produced the same 12 tables at every scale: all rows at scale 0.1, and the row counts and column sums at larger scales. The benchmark ran on an AMD Ryzen 7 PRO 7840U with 16 threads and 29 GB of memory, on Linux under WSL2, with Python 3.13, dbt-core 1.12.8, dbt-polars 0.6.1 with Polars 2.2.0, and dbt-duckdb 1.11.1 with DuckDB 2.0.1. Both adapters ran with their default settings and `threads: 1`.
 
 ### Takeaways
 
-- **dbt-duckdb is faster on this workload once the data grows.** At scale 0.1, dbt-polars was slightly faster. From scale 1, its initial build took 15 to 25% longer, and its incremental build 10 to 22% longer.
+- **dbt-duckdb is faster on this workload once the data grows.** At scale 0.1, dbt-polars was slightly faster. From scale 1, its initial build took 21 to 45% longer, and its incremental build 3 to 18% longer. The gap is largest at scale 4.
 - **Incremental builds save time with both adapters**, as long as the incremental model filters on a value rather than a subquery, see below.
-- **Memory use is close.** dbt-polars used 1.4 to 1.6 times as much memory up to scale 2, and less than dbt-duckdb at scale 4.
+- **dbt-polars used more memory.** It used 1.3 to 1.6 times as much as dbt-duckdb.
 - **dbt-polars' output is about a third larger.** dbt-polars writes Delta tables, which keep the files of earlier versions until you vacuum them. dbt-duckdb writes tables to a DuckDB database file.
 
 ### What the benchmark changed in dbt-polars
