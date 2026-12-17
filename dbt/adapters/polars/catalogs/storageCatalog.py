@@ -36,9 +36,8 @@ def external_location_of(relation: PolarsRelation) -> str | None:
     normalized = posixpath.normpath(location)
     if (
         "://" in location
-        or normalized.startswith("/")
+        or normalized.startswith(("/", "../"))
         or normalized in (".", "..")
-        or normalized.startswith("../")
     ):
         raise DbtRuntimeError(
             f"Source '{relation}' has external.location '{location}', which must be "

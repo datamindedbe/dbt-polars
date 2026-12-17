@@ -51,8 +51,6 @@ class BaseIncremental(PolarsProfileMixin):
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def test_incremental(self, project):
         # seed command
         results = run_dbt(["seed"])

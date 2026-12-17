@@ -58,8 +58,6 @@ class BaseGenericTests:
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def test_generic_tests(self, project):
         # seed command
         results = run_dbt(["seed"])

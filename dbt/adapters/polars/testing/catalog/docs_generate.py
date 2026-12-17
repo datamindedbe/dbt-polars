@@ -440,8 +440,6 @@ class BaseDocsGenerate(BaseGenerateProject, PolarsProfileMixin):
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     # Test "--no-compile" flag works and produces no manifest.json
     def test_run_and_generate_no_compile(self, project, expected_catalog):
         start_time = run_and_generate(project, ["--no-compile"])

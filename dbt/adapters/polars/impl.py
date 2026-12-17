@@ -231,7 +231,7 @@ class PolarsAdapter(BaseAdapter):
 
     # not_null and check are tested row by row during the write. The others need
     # all keys or another table in memory.
-    CONSTRAINT_SUPPORT = {
+    CONSTRAINT_SUPPORT = {  # noqa: RUF012 (dbt-adapters declares it as an instance attribute)
         ConstraintType.check: ConstraintSupport.ENFORCED,
         ConstraintType.not_null: ConstraintSupport.ENFORCED,
         ConstraintType.unique: ConstraintSupport.NOT_ENFORCED,
@@ -816,7 +816,7 @@ class PolarsAdapter(BaseAdapter):
         window: BatchWindow | None = None,
     ) -> pl.LazyFrame | bool:
         namespace: dict[str, Any] = {}
-        exec(python_code, namespace)  # noqa: S102
+        exec(python_code, namespace)
 
         def load_df_function(ref_key: str) -> pl.LazyFrame:
             if cte_frames and ref_key in cte_frames:

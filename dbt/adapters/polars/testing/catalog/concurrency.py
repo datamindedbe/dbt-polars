@@ -295,7 +295,7 @@ class BaseConcurrency(ConcurrencySetup, PolarsTestMixin):
         rm_file(project.project_root, "seeds", "seed.csv")
         write_file(seeds__update_csv, project.project_root, "seeds", "seed.csv")
 
-        results, output = run_dbt_and_capture(["run"], expect_pass=False)
+        results, _output = run_dbt_and_capture(["run"], expect_pass=False)
         assert len(results) == 5
         check_relations_equal(project.adapter, ["seed", "table_a"])
         check_relations_equal(project.adapter, ["seed", "table_b"])

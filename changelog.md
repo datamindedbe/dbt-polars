@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Maintenance
+
+- Build `dbt-polars` with hatchling, as the catalog packages do. This drops the `editable_mode = "compat"` setting for uv.
+- Allow dbt-core 1.11.0 and 1.11.1; the tests pass with 1.11.0.
+- Split the dev dependency group into `test` and `lint`.
+- Lint with the ruff rules B, C4, PIE, RUF and SIM.
+
 ## v0.6.2
 
 ### Implements

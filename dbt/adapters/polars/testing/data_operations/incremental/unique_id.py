@@ -465,8 +465,6 @@ class BaseIncrementalUniqueKey(PolarsTestMixin):
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def update_incremental_model(self, incremental_model):
         """update incremental model after the seed table has been updated"""
         model_result_set = run_dbt(["run", "--select", incremental_model])

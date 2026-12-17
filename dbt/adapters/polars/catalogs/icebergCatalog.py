@@ -593,28 +593,30 @@ class IcebergCatalog(BaseCatalog):
 
         def merge_partially(tbl: Table) -> None:
             counter = itertools.count(0)
-            with tbl.transaction() as transaction:
-                with transaction.update_snapshot().overwrite() as snapshot_writer:
-                    matched_existing = delete_rows_by_keys(
-                        tbl, transaction, snapshot_writer, tbl.io, keys, df, counter
-                    )
-                    raise_on_ambiguous_merge(matched_existing, df, keys)
-                    matched_keys = matched_existing.select(keys)
-                    updated_rows = _apply_partial_update(
-                        matched_existing,
-                        df.join(matched_keys, on=keys, how="semi"),
-                        keys,
-                        update_cols,
-                    )
-                    incoming_new_rows = df.join(matched_keys, on=keys, how="anti")
-                    _write_data_files(
-                        snapshot_writer,
-                        transaction,
-                        tbl.io,
-                        pl.concat([updated_rows, incoming_new_rows]),
-                        {},
-                        counter=counter,
-                    )
+            with (
+                tbl.transaction() as transaction,
+                transaction.update_snapshot().overwrite() as snapshot_writer,
+            ):
+                matched_existing = delete_rows_by_keys(
+                    tbl, transaction, snapshot_writer, tbl.io, keys, df, counter
+                )
+                raise_on_ambiguous_merge(matched_existing, df, keys)
+                matched_keys = matched_existing.select(keys)
+                updated_rows = _apply_partial_update(
+                    matched_existing,
+                    df.join(matched_keys, on=keys, how="semi"),
+                    keys,
+                    update_cols,
+                )
+                incoming_new_rows = df.join(matched_keys, on=keys, how="anti")
+                _write_data_files(
+                    snapshot_writer,
+                    transaction,
+                    tbl.io,
+                    pl.concat([updated_rows, incoming_new_rows]),
+                    {},
+                    counter=counter,
+                )
 
         self._commit(identifier, merge_partially)
         self._invalidate_table_cache(identifier)

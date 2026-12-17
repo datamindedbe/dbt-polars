@@ -48,4 +48,4 @@ def test_unknown_dtype_name():
 def test_polars_type_name_has_no_single_quotes_and_round_trips(dtype):
     name = polars_type_name(dtype)
     assert "'" not in name
-    assert eval(name, vars(polars.datatypes)) == dtype  # noqa: S307
+    assert eval(name, vars(polars.datatypes)) == dtype
