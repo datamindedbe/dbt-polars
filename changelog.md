@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- [Iceberg Catalog] The `iceberg` extra installs `pyiceberg-core`, so incremental models can write to tables that another engine partitioned by a transform such as `day(ordered_at)` or `bucket(id, 16)`.
+
 ## v0.6.2
 
 ### Implements

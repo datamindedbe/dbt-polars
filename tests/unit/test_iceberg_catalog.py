@@ -47,6 +47,23 @@ class TestIcebergCatalog(CatalogTests):
 
         assert catalog.get_relation(relation).collect().rows() == [(1, "a")]
 
+    def test_writes_to_a_table_another_engine_partitioned_by_a_transform(self, catalog):
+        from pyiceberg.transforms import BucketTransform
+
+        relation = self.written_relation(catalog)
+        table = catalog._catalog.load_table(catalog._id(relation))
+        with table.update_spec() as update:
+            update.add_field("id", BucketTransform(4))
+        catalog._invalidate_table_cache(catalog._id(relation))
+
+        catalog.append_relation(relation, pl.DataFrame({"id": [2], "name": ["b"]}))
+        catalog.merge_relation(
+            relation, pl.DataFrame({"id": [1], "name": ["c"]}), ["id"]
+        )
+
+        rows = catalog.get_relation(relation).sort("id").collect().rows()
+        assert rows == [(1, "c"), (2, "b")]
+
     def test_merge_inserts_several_new_rows_without_an_existing_row(self, catalog):
         relation = self.written_relation(catalog)
         new_rows = pl.DataFrame(
