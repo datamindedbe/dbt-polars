@@ -31,6 +31,8 @@ class PolarsCredentials(Credentials):
     catalogs: list[dict[str, Any]] = field(default_factory=list)
     # Number of models that run Polars at the same time; unlimited when unset
     compute_threads: int | None = None
+    # Model configs of another adapter that the same project also runs on
+    ignored_model_configs: list[str] = field(default_factory=list)
 
     _ALIASES: ClassVar[dict[str, str]] = {"catalog": "database"}
 
@@ -43,7 +45,13 @@ class PolarsCredentials(Credentials):
         return self.catalog_configs[self.database].unique_field()
 
     def _connection_keys(self) -> tuple:
-        return ("database", "schema", "compute_threads", "catalogs")
+        return (
+            "database",
+            "schema",
+            "compute_threads",
+            "ignored_model_configs",
+            "catalogs",
+        )
 
     def connection_info(
         self, *, with_aliases: bool = False
@@ -106,7 +114,12 @@ class PolarsCredentials(Credentials):
                 "shorthand)."
             )
         name = data.get("database") or "default"
-        reserved = {"database", "schema", "compute_threads"}
+        reserved = {
+            "database",
+            "schema",
+            "compute_threads",
+            "ignored_model_configs",
+        }
         entry = {"name": name, "type": catalog_type}
         for key in list(data):
             if key not in reserved:

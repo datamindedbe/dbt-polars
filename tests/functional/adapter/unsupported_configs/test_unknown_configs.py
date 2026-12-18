@@ -51,3 +51,25 @@ class TestKnownModelConfigPasses(PolarsTestMixin):
 
     def test_known_model_config_passes(self, project):
         run_dbt(["run"])
+
+
+class TestIgnoredModelConfigs(PolarsTestMixin):
+    """A project that also runs on dbt-trino sets keys dbt-polars doesn't know."""
+
+    @pytest.fixture(scope="class")
+    def dbt_profile_target(self, dbt_profile_target):
+        return {**dbt_profile_target, "ignored_model_configs": ["on_table_exists"]}
+
+    @pytest.fixture(scope="class")
+    def models(self):
+        return {
+            "ignored.sql": "{{ config(on_table_exists='replace') }} select 1 as k",
+            "unknown.sql": "{{ config(foo='bar') }} select 1 as k",
+        }
+
+    def test_only_listed_configs_are_ignored(self, project):
+        run_dbt(["run", "--select", "ignored"])
+        _, log_output = run_dbt_and_capture(
+            ["run", "--select", "unknown"], expect_pass=False
+        )
+        assert "unsupported config key(s): foo" in log_output

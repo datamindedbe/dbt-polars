@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- `ignored_model_configs` in the profile lists model configs of another adapter, so one project can run on both.
+
 ## v0.6.2
 
 ### Implements

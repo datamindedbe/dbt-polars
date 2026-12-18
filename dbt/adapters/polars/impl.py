@@ -349,6 +349,7 @@ class PolarsAdapter(BaseAdapter):
             for key in set(ModelConfig.from_dict(model["config"])._extra)
             - POLARS_MODEL_CONFIG_KEYS
             - catalog.model_config_keys
+            - set(self.config.credentials.ignored_model_configs)
             # dbt-core sets these itself, e.g. the bounds of a microbatch batch
             if not key.startswith("__dbt_internal")
         )
@@ -356,7 +357,8 @@ class PolarsAdapter(BaseAdapter):
             raise CompilationError(
                 f"Model '{model['name']}' sets unsupported config key(s): "
                 f"{', '.join(unknown)}. dbt-polars would ignore them; "
-                "put custom keys under 'meta'."
+                "put custom keys under 'meta', or list keys meant for another "
+                "adapter in 'ignored_model_configs' in the profile."
             )
 
     @available
