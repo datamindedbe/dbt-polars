@@ -4,7 +4,7 @@
 
 ### Implements
 
-- Unknown model config keys give a warning instead of an error, so a project can also set the configs of another adapter it runs on (#106). Use `--warn-error-options '{"error": ["AdapterEventWarning"]}'` to fail on them as before.
+- Unrecognized model config keys give an `AdapterEventWarning` instead of an error (#106).
 
 ## v0.6.2
 

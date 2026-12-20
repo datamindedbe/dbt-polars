@@ -28,14 +28,18 @@ class TestUnknownSqlModelConfigWarns(PolarsTestMixin):
 
     def test_unknown_sql_model_config_warns(self, project):
         _, log_output = run_dbt_and_capture(["run"])
-        assert "unsupported config key(s): merge_clauses" in log_output
+        assert "Unrecognized config key(s) in model 'my_model': merge_clauses" in (
+            log_output
+        )
 
     def test_warn_error_options_make_it_an_error(self, project):
         warn_error = '{"error": ["AdapterEventWarning"]}'
         _, log_output = run_dbt_and_capture(
             ["run", "--warn-error-options", warn_error], expect_pass=False
         )
-        assert "unsupported config key(s): merge_clauses" in log_output
+        assert "Unrecognized config key(s) in model 'my_model': merge_clauses" in (
+            log_output
+        )
 
 
 class TestUnknownPythonModelConfigWarns(PolarsTestMixin):
@@ -48,7 +52,7 @@ class TestUnknownPythonModelConfigWarns(PolarsTestMixin):
 
     def test_unknown_python_model_config_warns(self, project):
         _, log_output = run_dbt_and_capture(["run"])
-        assert "unsupported config key(s): foo" in log_output
+        assert "Unrecognized config key(s) in model 'my_model': foo" in log_output
 
 
 class TestKnownModelConfigPasses(PolarsTestMixin):

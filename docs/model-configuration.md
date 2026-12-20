@@ -20,12 +20,6 @@ models:
     +file_format: parquet
 ```
 
-dbt-polars warns about configurations it doesn't use and ignores them, for example the configurations of another adapter that the same project runs on. Put your own keys under `meta` to avoid the warning. To fail on them instead, for example to catch typos, make the warning an error:
-
-```shell
-dbt run --warn-error-options '{"error": ["AdapterEventWarning"]}'
-```
-
 ## Overview
 
 The configurations below are specific to dbt-polars, or work differently than in other adapters.

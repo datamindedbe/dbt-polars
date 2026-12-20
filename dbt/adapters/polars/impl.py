@@ -359,9 +359,8 @@ class PolarsAdapter(BaseAdapter):
             warn_or_error(
                 AdapterEventWarning(
                     name="polars",
-                    base_msg=f"Model '{model['name']}' sets unsupported config "
-                    f"key(s): {', '.join(unknown)}. dbt-polars ignores them. "
-                    "Put custom keys under 'meta'.",
+                    base_msg=f"Unrecognized config key(s) in model "
+                    f"'{model['name']}': {', '.join(unknown)}",
                     args=[],
                 )
             )
