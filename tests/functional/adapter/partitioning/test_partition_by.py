@@ -81,9 +81,9 @@ transform_partition_by = [
 
 models__transform_partitions_sql = """
 {{{{ config(materialized='{materialized}', partition_by={partition_by}) }}}}
-select 1 as id, 'blue' as color, cast('2026-01-01 08:00:00' as timestamp) as ordered_at
+select 1 as id, 'blue' as color, cast('2026-01-01' as date) as ordered_at
 union all
-select 2 as id, 'red' as color, cast('2026-01-02 09:00:00' as timestamp) as ordered_at
+select 2 as id, 'red' as color, cast('2026-01-02' as date) as ordered_at
 """
 
 
