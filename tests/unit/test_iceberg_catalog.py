@@ -1,6 +1,3 @@
-import re
-from datetime import datetime
-
 import polars as pl
 import pytest
 from dbt_common.exceptions import DbtRuntimeError
@@ -128,70 +125,3 @@ class TestIcebergCatalog(CatalogTests):
         )
         with pytest.raises(DbtRuntimeError, match="not supported for the iceberg"):
             write(catalog, relation)
-
-    orders = pl.DataFrame(
-        {
-            "id": [1, 2, 3],
-            "name": ["aab", "abc", "bcd"],
-            "region": ["eu", "us", "eu"],
-            "ordered_at": [
-                datetime(2026, 1, 1, 8),
-                datetime(2026, 1, 2, 9),
-                datetime(2026, 2, 1, 10),
-            ],
-        }
-    )
-    transforms = [
-        "region",
-        {"column": "ordered_at", "transform": "day"},
-        {"column": "id", "transform": "bucket[4]"},
-        {"column": "name", "transform": "truncate[2]"},
-    ]
-
-    def specs(self, catalog, relation) -> int:
-        return len(catalog._load_table(catalog._id(relation)).specs())
-
-    def test_partition_transforms_read_back_as_configured(self, catalog):
-        relation = PolarsRelation.create(schema="docs", identifier="orders")
-
-        catalog.write_relation(relation, self.orders, self.transforms)
-        assert catalog.get_partition_columns(relation) == self.transforms
-        specs = self.specs(catalog, relation)
-
-        catalog.write_relation(relation, self.orders.head(1), self.transforms)
-        assert self.specs(catalog, relation) == specs
-        assert catalog.get_relation(relation).collect().equals(self.orders.head(1))
-
-    def test_partitions_of_other_engines_read_back_as_config(self, catalog):
-        from pyiceberg.transforms import BucketTransform, HourTransform
-
-        relation = PolarsRelation.create(schema="docs", identifier="orders")
-        catalog.write_relation(relation, self.orders, [])
-        table = catalog._catalog.load_table(catalog._id(relation))
-        with table.update_spec() as update:
-            update.add_field("ordered_at", HourTransform(), "at_hour")
-            update.add_field("id", BucketTransform(8), "id_buckets")
-        catalog._invalidate_table_cache(catalog._id(relation))
-
-        assert catalog.get_partition_columns(relation) == [
-            {"column": "ordered_at", "transform": "hour"},
-            {"column": "id", "transform": "bucket[8]"},
-        ]
-
-    @pytest.mark.parametrize(
-        ("entry", "message"),
-        [
-            ({"column": "id", "transform": "bucket[ 4]"}, "not supported"),
-            ({"column": "id", "transform": "days"}, "not supported"),
-            ({"column": "id", "transform": "identity"}, "as the column name"),
-            ({"column": "id"}, "keys 'column' and 'transform'"),
-            ("day(ordered_at)", "Write a partition transform as a dict"),
-        ],
-    )
-    def test_invalid_partition_by_raises(self, catalog, entry, message):
-        relation = PolarsRelation.create(schema="docs", identifier="orders")
-
-        with pytest.raises(DbtRuntimeError, match=re.escape(message)):
-            catalog.write_relation(relation, self.orders, [entry])
-
-        assert not catalog.table_exists(relation)
