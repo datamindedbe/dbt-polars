@@ -21,17 +21,24 @@ select 1 as k
 """
 
 
-class TestUnknownSqlModelConfigFails(PolarsTestMixin):
+class TestUnknownSqlModelConfigWarns(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def models(self):
         return {"my_model.sql": merge_clauses_sql}
 
-    def test_unknown_sql_model_config_fails(self, project):
-        _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
+    def test_unknown_sql_model_config_warns(self, project):
+        _, log_output = run_dbt_and_capture(["run"])
+        assert "unsupported config key(s): merge_clauses" in log_output
+
+    def test_warn_error_options_make_it_an_error(self, project):
+        warn_error = '{"error": ["AdapterEventWarning"]}'
+        _, log_output = run_dbt_and_capture(
+            ["run", "--warn-error-options", warn_error], expect_pass=False
+        )
         assert "unsupported config key(s): merge_clauses" in log_output
 
 
-class TestUnknownPythonModelConfigFails(PolarsTestMixin):
+class TestUnknownPythonModelConfigWarns(PolarsTestMixin):
     @pytest.fixture(scope="class")
     def models(self):
         return {
@@ -39,8 +46,8 @@ class TestUnknownPythonModelConfigFails(PolarsTestMixin):
             "my_model.py": unknown_key_python,
         }
 
-    def test_unknown_python_model_config_fails(self, project):
-        _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
+    def test_unknown_python_model_config_warns(self, project):
+        _, log_output = run_dbt_and_capture(["run"])
         assert "unsupported config key(s): foo" in log_output
 
 
