@@ -159,6 +159,8 @@ The following custom model parameters are available for Databricks:
   {{ config(materialized='table', table_format='iceberg') }}
   ```
 
+* `partition_by` - Iceberg tables take [partition transforms](../model-configuration.md#partition_by) too. Databricks uses the partition columns as liquid clustering keys. Files that dbt-polars writes follow the partition spec, but writes and `OPTIMIZE` on Databricks itself follow the clustering keys.
+
 ## Required grants
 
 The principal dbt-polars authenticates as needs these grants:
