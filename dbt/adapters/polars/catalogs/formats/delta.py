@@ -226,10 +226,8 @@ class DeltaFormat:
             )
         else:
             df = data.collect() if isinstance(data, pl.LazyFrame) else data
-            # An Arrow table, which delta-rs reuses with streamed_exec=False; a
-            # DataFrame passed as is would be copied.
             merger = dt.merge(
-                df.to_arrow(),
+                df,
                 DeltaFormat.merge_predicate(keys, incremental_predicates, df),
                 **merge_options,
             )
@@ -251,7 +249,7 @@ class DeltaFormat:
         dt = DeltaTable(str(path), storage_options=storage_options)
         (
             dt.merge(
-                df.to_arrow(),
+                df,
                 predicate,
                 source_alias="DBT_INTERNAL_SOURCE",
                 target_alias="DBT_INTERNAL_DEST",
@@ -280,7 +278,7 @@ class DeltaFormat:
         dt = DeltaTable(str(path), storage_options=storage_options)
         (
             dt.merge(
-                staging.to_arrow(),
+                staging,
                 f"target.{scd_id_col} = source.{scd_id_col}",
                 source_alias="source",
                 target_alias="target",

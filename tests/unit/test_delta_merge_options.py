@@ -19,7 +19,7 @@ SPILL = {"write_options": {"max_spill_size": 2**30, "max_temp_directory_size": 2
 @pytest.fixture
 def table(tmp_path: Path) -> str:
     uri = str(tmp_path / "t")
-    write_deltalake(uri, pl.DataFrame({"id": [1, 2], "value": ["a", "b"]}).to_arrow())
+    write_deltalake(uri, pl.DataFrame({"id": [1, 2], "value": ["a", "b"]}))
     return uri
 
 
