@@ -12,6 +12,7 @@ from dbt.adapters.polars.catalogs.baseCatalog import (
     get_write_options,
 )
 from dbt.adapters.polars.catalogs.formats import FILE_FORMATS
+from dbt.adapters.polars.catalogs.formats.delta import DeltaFormat
 from dbt.adapters.polars.catalogs.icebergCatalog import (
     IcebergCatalog,
     IcebergCatalogConfig,
@@ -35,6 +36,7 @@ __all__ = [
     "BaseCatalog",
     "CatalogConfig",
     "CatalogPlugin",
+    "DeltaFormat",
     "IcebergCatalog",
     "IcebergCatalogConfig",
     "PolarsRelation",

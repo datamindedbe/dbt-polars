@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import polars as pl
 from dbt.adapters.events.logging import AdapterLogger
 from dbt.adapters.polars.catalogs import (
+    DeltaFormat,
     PolarsRelation,
     StorageCatalog,
     WriteOperation,
@@ -271,13 +272,18 @@ class DatabricksDeltaCatalog(StorageCatalog):
     ) -> list[PolarsRelation]:
         return self.unity_catalog.list_relations(schema_relation)
 
-    def delete_files_one_by_one(self, uri: str) -> bool:
-        return uri.startswith("abfss://")
-
-    def delete_files(
-        self, uri: str, relative_paths: list[str], storage_options: dict | None
-    ) -> None:
-        delete_azure_files(uri, relative_paths, storage_options or {})
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        uri = self.get_uri(relation)
+        if not uri.startswith("abfss://"):
+            return super().vacuum_relation(relation, retention_hours, force)
+        opts = self.get_storage_options(uri)
+        unused_files = DeltaFormat.vacuum(
+            uri, retention_hours, force, dry_run=True, storage_options=opts
+        )
+        delete_azure_files(uri, unused_files, opts)
+        return f"removed {len(unused_files)} file(s)"
 
     # ── drop ─────────────────────────────────────────────────────────────────────
 

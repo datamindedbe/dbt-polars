@@ -1340,34 +1340,10 @@ class PolarsAdapter(BaseAdapter):
             # e.g. a deferred relation, which isn't in this project's manifest
             return relation
 
-    def maintained_relation(self, relation: PolarsRelation | str) -> PolarsRelation:
-        """`relation`, or that of the model, seed or snapshot named `relation`
-        (run-operation passes strings)."""
-        if isinstance(relation, str):
-            manifest = self.get_macro_resolver()
-            nodes = [
-                node
-                for node in getattr(manifest, "nodes", {}).values()
-                if node.resource_type in ("model", "seed", "snapshot")
-                and not node.is_ephemeral_model
-                and node.name == relation
-            ]
-            if not nodes:
-                raise DbtRuntimeError(f"No model, seed or snapshot named '{relation}'.")
-            if len(nodes) > 1:
-                raise DbtRuntimeError(
-                    f"'{relation}' names several nodes: "
-                    + ", ".join(sorted(node.unique_id for node in nodes))
-                )
-            relation = PolarsRelation.create_from(
-                quoting=self.config, relation_config=nodes[0]
-            )
-        return self.polars_resolve_relation(relation)
-
     @available
     @holds_compute_slot
-    def polars_compact(self, relation: PolarsRelation | str) -> None:
-        relation = self.maintained_relation(relation)
+    def polars_compact(self, relation: PolarsRelation) -> None:
+        relation = self.polars_resolve_relation(relation)
         catalog = self.get_storage_catalog(relation.catalog)
         if not catalog.table_exists(relation):
             logger.info(f"compact: {relation} does not exist, nothing to compact")
@@ -1377,9 +1353,9 @@ class PolarsAdapter(BaseAdapter):
     @available
     @holds_compute_slot
     def polars_vacuum(
-        self, relation: PolarsRelation | str, retention_hours: int, force: bool
+        self, relation: PolarsRelation, retention_hours: int, force: bool
     ) -> None:
-        relation = self.maintained_relation(relation)
+        relation = self.polars_resolve_relation(relation)
         catalog = self.get_storage_catalog(relation.catalog)
         if not catalog.table_exists(relation):
             logger.info(f"vacuum: {relation} does not exist, nothing to vacuum")

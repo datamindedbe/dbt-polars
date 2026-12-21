@@ -90,36 +90,6 @@ def test_vacuum_within_the_retention_keeps_the_files(catalog):
     assert len(parquet_files(catalog, table)) == 4
 
 
-class OneByOneCatalog(LocalCatalog):
-    def __init__(self, config, project_root):
-        super().__init__(config, project_root)
-        self.deleted: list[str] = []
-
-    def delete_files_one_by_one(self, uri):
-        return True
-
-    def delete_files(self, uri, relative_paths, storage_options):
-        self.deleted.extend(relative_paths)
-        for path in relative_paths:
-            Path(uri, path).unlink()
-
-
-def test_vacuum_deletes_with_the_catalog_when_it_deletes_one_by_one(tmp_path):
-    config = LocalCatalogConfig(
-        name="local", type="local", schema="main", root=str(tmp_path)
-    )
-    catalog = OneByOneCatalog(config, str(tmp_path))
-    table = overwritten(catalog)
-    old_files = parquet_files(catalog, table)
-
-    catalog.vacuum_relation(table, 0, True)
-
-    assert len(catalog.deleted) == 3
-    assert set(catalog.deleted) < old_files
-    assert len(parquet_files(catalog, table)) == 1
-    assert rows(catalog, table) == [10]
-
-
 @pytest.mark.parametrize(
     "name, maintain",
     [

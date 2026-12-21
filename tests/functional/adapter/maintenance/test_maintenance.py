@@ -66,7 +66,7 @@ class TestMaintenance(PolarsTestMixin):
 
     def test_unknown_model_name(self, project):
         log_output = vacuum("{relation: no_such_model}", False)
-        assert "No model, seed or snapshot named 'no_such_model'" in log_output
+        assert "'no_such_model' which was not found" in log_output
 
 
 @pytest.mark.require_profiles("local")

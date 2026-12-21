@@ -95,18 +95,6 @@ class StorageCatalog(BaseCatalog):
         after it only once the write succeeded."""
         yield
 
-    def delete_files_one_by_one(self, uri: str) -> bool:
-        """Whether vacuum deletes the files under `uri` with `delete_files` instead
-        of delta-rs, for credentials that delta-rs' batch delete can't use."""
-        return False
-
-    def delete_files(
-        self, uri: str, relative_paths: list[str], storage_options: dict | None
-    ) -> None:
-        """Delete files under `uri`, given relative to it. Required when
-        `delete_files_one_by_one` can be true."""
-        raise NotImplementedError
-
     # ── schema management — abstract, each backend implements ─────────────────
 
     @abstractmethod
@@ -235,13 +223,12 @@ class StorageCatalog(BaseCatalog):
             _unsupported_for_format("vacuum", file_format_of(relation))
         with self.write_operation(relation, WriteOperation.VACUUM):
             uri = self.get_uri(relation)
-            opts = self.get_storage_options(uri)
-            one_by_one = self.delete_files_one_by_one(uri)
             removed = DeltaFormat.vacuum(
-                uri, retention_hours, force, dry_run=one_by_one, storage_options=opts
+                uri,
+                retention_hours,
+                force,
+                storage_options=self.get_storage_options(uri),
             )
-            if one_by_one:
-                self.delete_files(uri, removed, opts)
         return f"removed {len(removed)} file(s)"
 
     def append_relation(
