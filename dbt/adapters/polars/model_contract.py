@@ -107,10 +107,10 @@ class ModelContract:
         for name, column in self.columns.items():
             declared_type = column.get("data_type") or ""
             yaml_columns.append({"name": name, "data_type": declared_type})
-            if name not in schema:
-                mismatch = True
-            elif not declared_type or not contract_type_matches(
-                declared_type, schema[name]
+            if (
+                name not in schema
+                or not declared_type
+                or not contract_type_matches(declared_type, schema[name])
             ):
                 mismatch = True
         for name, actual_type in schema.items():

@@ -49,8 +49,6 @@ class BaseSingularTestsEphemeral:
             )
             project.adapter.drop_schema(relation)
 
-    pass
-
     def test_singular_tests_ephemeral(self, project):
         # check results from seed command
         results = run_dbt(["seed"])

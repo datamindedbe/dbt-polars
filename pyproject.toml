@@ -26,7 +26,7 @@ classifiers = [
 dependencies = [
     "dbt-adapters>=1.23.0,<2",
     "dbt-common>=1.0.0,<2",
-    "dbt-core>=1.11.2,<2",
+    "dbt-core>=1.11.0,<2",
     "dbt-polars-catalog-local",
     "polars[deltalake,pyarrow]>=1.44.1",
     "sqlglot>=27.0.0",
@@ -40,22 +40,28 @@ Repository = "https://github.com/datamindedbe/dbt-polars"
 Changelog = "https://github.com/datamindedbe/dbt-polars/releases"
 
 [dependency-groups]
+test = [
+    "dbt-tests-adapter~=1.20.0",
+    "pytest~=9.1.1",
+    "pytest-timeout~=2.3",
+    "pytest-xdist~=3.8.0",
+    "azure-identity>=1.25.3",
+]
+lint = [
+    "ruff==0.15.19",
+    # mypy>=1.20 requires pathspec>=1.0.0, but dbt-core 1.11.x caps pathspec<0.13; pin to highest compatible version
+    "mypy==1.19.1",
+    "types-pyyaml>=6.0.12.20260518",
+    "prek>=0.4.5",
+]
 dev = [
+    { include-group = "test" },
+    { include-group = "lint" },
     "dbt-polars-catalog-s3",
     "dbt-polars-catalog-azure",
     "dbt-polars-catalog-databricks[azure]",
     "dbt-polars-catalog-fabric",
     "dbt-polars-catalog-snowflake",
-    "dbt-tests-adapter~=1.20.0",
-    "pytest~=9.1.1",
-    "pytest-timeout~=2.3",
-    "pytest-xdist~=3.8.0",
-    "types-pyyaml>=6.0.12.20260518",
-    "azure-identity>=1.25.3",
-    "ruff==0.15.19",
-    # mypy>=1.20 requires pathspec>=1.0.0, but dbt-core 1.11.x caps pathspec<0.13; pin to highest compatible version
-    "mypy==1.19.1",
-    "prek>=0.4.5",
 ]
 
 [project.optional-dependencies]
@@ -69,17 +75,16 @@ fabric = ["dbt-polars-catalog-fabric"]
 snowflake = ["dbt-polars-catalog-snowflake", "dbt-polars[iceberg]"]
 
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
-[tool.setuptools.packages.find]
-include = ["dbt*"]
+[tool.hatch.build.targets.wheel]
+packages = ["dbt"]
 
-[tool.setuptools.package-data]
-"dbt.include.polars" = ["*.yml", "macros/*.sql", "macros/**/*.sql"]
+[tool.hatch.build.targets.sdist]
+include = ["/dbt", "/README.md"]
 
 [tool.uv]
-config-settings = { editable_mode = "compat" }
 exclude-newer = "3 days"
 
 [tool.uv.workspace]
@@ -95,10 +100,15 @@ dbt-polars-catalog-snowflake = { workspace = true }
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP"]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "PIE", "RUF", "SIM"]
+ignore = [
+    "B027",   # optional hooks of the catalog base class are empty on purpose
+    "RUF003", # comments use × and — in prose
+    "SIM105", # contextlib.suppress is less readable than try/except/pass
+    "SIM112", # dbt reads DBT_ENV_CUSTOM_ENV_ variables case sensitively
+]
 
 [tool.ruff.lint.per-file-ignores]
 "dbt/adapters/polars/testing/data_operations/simple_snapshot/fixtures.py" = ["E501"]

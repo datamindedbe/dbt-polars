@@ -30,11 +30,9 @@ def iceberg_table(tmp_path):
 
     catalog = load_catalog(
         "test",
-        **{
-            "type": "sql",
-            "uri": f"sqlite:///{tmp_path}/test.db",
-            "warehouse": f"file://{tmp_path}/warehouse",
-        },
+        type="sql",
+        uri=f"sqlite:///{tmp_path}/test.db",
+        warehouse=f"file://{tmp_path}/warehouse",
     )
     catalog.create_namespace(("ns",))
     schema = pa.schema([pa.field("id", pa.int64()), pa.field("val", pa.string())])
@@ -50,11 +48,9 @@ def scd_table(tmp_path):
 
     catalog = load_catalog(
         "test",
-        **{
-            "type": "sql",
-            "uri": f"sqlite:///{tmp_path}/scd.db",
-            "warehouse": f"file://{tmp_path}/warehouse",
-        },
+        type="sql",
+        uri=f"sqlite:///{tmp_path}/scd.db",
+        warehouse=f"file://{tmp_path}/warehouse",
     )
     catalog.create_namespace(("ns",))
     schema = pa.schema(
@@ -252,11 +248,9 @@ def composite_table(tmp_path):
 
     catalog = load_catalog(
         "test",
-        **{
-            "type": "sql",
-            "uri": f"sqlite:///{tmp_path}/composite.db",
-            "warehouse": f"file://{tmp_path}/warehouse",
-        },
+        type="sql",
+        uri=f"sqlite:///{tmp_path}/composite.db",
+        warehouse=f"file://{tmp_path}/warehouse",
     )
     catalog.create_namespace(("ns",))
     schema = pa.schema(
@@ -374,11 +368,9 @@ def events_table(tmp_path):
 
     catalog = load_catalog(
         "test",
-        **{
-            "type": "sql",
-            "uri": f"sqlite:///{tmp_path}/events.db",
-            "warehouse": f"file://{tmp_path}/warehouse",
-        },
+        type="sql",
+        uri=f"sqlite:///{tmp_path}/events.db",
+        warehouse=f"file://{tmp_path}/warehouse",
     )
     catalog.create_namespace(("ns",))
     schema = pa.schema(
