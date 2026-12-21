@@ -131,6 +131,12 @@ class StorageCatalog(BaseCatalog):
             uri, file_format_of(relation), relation.read_options, storage_options=opts
         )
 
+    def validate_incremental_relation(
+        self, relation: PolarsRelation, model_config: dict
+    ) -> None:
+        if file_format_of(relation) == "delta":
+            DeltaFormat.validate_partition_by(model_config.get("partition_by"))
+
     def get_partition_columns(self, relation: PolarsRelation) -> list[str]:
         if file_format_of(relation) != "delta":
             return []

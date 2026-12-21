@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
+from dbt_common.exceptions import DbtRuntimeError
 from deltalake import DeltaTable
 
 import polars as pl
@@ -43,6 +44,17 @@ class DeltaFormat:
             df.write_delta(path, mode=mode, storage_options=storage_options, **kwargs)  # type: ignore[call-overload]
 
     @staticmethod
+    def validate_partition_by(partition_by: str | dict | list | None) -> None:
+        entries = partition_by if isinstance(partition_by, list) else [partition_by]
+        transforms = [entry for entry in entries if isinstance(entry, dict)]
+        if transforms:
+            raise DbtRuntimeError(
+                f"partition_by entries {transforms!r} are partition transforms, "
+                "which only Iceberg tables support. Partition a Delta table "
+                "by column names."
+            )
+
+    @staticmethod
     def write(
         path: str | Path,
         data: pl.DataFrame | pl.LazyFrame,
@@ -55,6 +67,7 @@ class DeltaFormat:
             "schema_mode": "overwrite" if mode == "overwrite" else "merge"
         }
         if partition_by:
+            DeltaFormat.validate_partition_by(partition_by)
             adapter_delta_opts["partition_by"] = partition_by
         DeltaFormat._write(
             str(path),

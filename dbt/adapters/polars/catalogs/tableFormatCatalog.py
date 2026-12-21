@@ -125,6 +125,9 @@ class TableFormatCatalog(BaseCatalog):
                 f"{relation} is a {table_format} table, but its table_format "
                 f"is {requested}. Rebuild it with --full-refresh."
             )
+        self.catalog_for_format(table_format).validate_incremental_relation(
+            relation, model_config
+        )
 
     # ── existence and drop ─────────────────────────────────────────────────────
 
