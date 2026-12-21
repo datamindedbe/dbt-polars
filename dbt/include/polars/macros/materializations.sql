@@ -15,7 +15,7 @@
   {{ run_hooks(pre_hooks, inside_transaction=True) }}
   {% do apply_grants(target_relation, config.get('grants'), should_revoke=False) %}
   {{ polars_warn_unenforced_constraints() }}
-  {% do adapter.polars_raise_on_unknown_model_config(target_relation, model) %}
+  {% do adapter.polars_warn_on_unknown_model_config(target_relation, model) %}
 
   {% if language == 'python' %}
     {% do model.update({'polars_incremental_write': existing_relation is not none and not full_refresh_mode}) %}
@@ -58,7 +58,7 @@
   {{ run_hooks(pre_hooks, inside_transaction=True) }}
   {% do apply_grants(target_relation, config.get('grants'), should_revoke=False) %}
   {{ polars_warn_unenforced_constraints() }}
-  {% do adapter.polars_raise_on_unknown_model_config(target_relation, model) %}
+  {% do adapter.polars_warn_on_unknown_model_config(target_relation, model) %}
 
   {% if language == 'python' %}
     {% call statement('main', language='python') -%}

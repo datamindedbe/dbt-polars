@@ -14,6 +14,7 @@ from dbt.adapters.base.relation import BaseRelation
 from dbt.adapters.contracts.connection import AdapterResponse
 from dbt.adapters.contracts.relation import RelationConfig, RelationType
 from dbt.adapters.events.logging import AdapterLogger
+from dbt.adapters.events.types import AdapterEventWarning
 from dbt.artifacts.resources import ModelConfig
 from dbt.artifacts.resources.v1.snapshot import SnapshotMetaColumnNames
 from dbt_common.clients.agate_helper import (
@@ -24,6 +25,7 @@ from dbt_common.clients.agate_helper import (
     table_from_data,
 )
 from dbt_common.contracts.constraints import ConstraintType
+from dbt_common.events.functions import warn_or_error
 from dbt_common.exceptions import CompilationError, DbtRuntimeError
 
 import polars as pl
@@ -342,7 +344,7 @@ class PolarsAdapter(BaseAdapter):
         return self.CatalogAdapters[name]
 
     @available
-    def polars_raise_on_unknown_model_config(
+    def polars_warn_on_unknown_model_config(
         self, relation: PolarsRelation, model: dict
     ) -> None:
         catalog = self.get_storage_catalog(relation.catalog)
@@ -355,10 +357,14 @@ class PolarsAdapter(BaseAdapter):
             if not key.startswith("__dbt_internal")
         )
         if unknown:
-            raise CompilationError(
-                f"Model '{model['name']}' sets unsupported config key(s): "
-                f"{', '.join(unknown)}. dbt-polars would ignore them; "
-                "put custom keys under 'meta'."
+            # warn_or_error, so warn_error_options can make it an error
+            warn_or_error(
+                AdapterEventWarning(
+                    name="polars",
+                    base_msg=f"Unrecognized config key(s) in model "
+                    f"'{model['name']}': {', '.join(unknown)}",
+                    args=[],
+                )
             )
 
     @available

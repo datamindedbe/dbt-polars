@@ -5,6 +5,7 @@
 ### Implements
 
 - [Iceberg Catalog] `partition_by` takes partition transforms, such as `{"column": "ordered_at", "transform": "day"}` or `{"column": "id", "transform": "bucket[16]"}`. Incremental models can now also write to tables that another engine partitioned with transforms. Adds `pyiceberg-core` to the `iceberg` extra.
+- Unrecognized model config keys give an `AdapterEventWarning` instead of an error (#106).
 
 ## v0.6.2
 
