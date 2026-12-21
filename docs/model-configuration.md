@@ -80,7 +80,20 @@ The columns to partition the table by, as a column name or a list of column name
 {{ config(partition_by=["order_date"]) }}
 ```
 
+Iceberg tables also take [partition transforms](https://iceberg.apache.org/spec/#partition-transforms), written as a dict with the column and the transform:
+
+```sql
+{{ config(partition_by=[
+    "region",
+    {"column": "ordered_at", "transform": "day"},
+    {"column": "customer_id", "transform": "bucket[16]"},
+]) }}
+```
+
+The transform is written as in the [Iceberg spec](https://iceberg.apache.org/spec/#partition-transforms), such as `day` or `bucket[16]`.
+
 * Supported by Delta and Iceberg tables in all catalogs.
+* Partition transforms are supported by Iceberg tables only.
 * Not supported by tables stored as Parquet, CSV or NDJSON.
 
 ## write_options

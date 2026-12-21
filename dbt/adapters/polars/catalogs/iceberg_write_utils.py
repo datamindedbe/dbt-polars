@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterator
+import re
+from collections.abc import Callable, Collection, Iterator, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -13,9 +14,12 @@ from dbt.adapters.polars.utils import first_day_from, in_time_range
 if TYPE_CHECKING:
     import pyarrow as pa
     from pyiceberg.io import FileIO
+    from pyiceberg.partitioning import PartitionField
     from pyiceberg.schema import Schema
     from pyiceberg.table import Table, Transaction
+    from pyiceberg.table.metadata import TableMetadata
     from pyiceberg.table.update.snapshot import _SnapshotProducer
+    from pyiceberg.transforms import Transform
 
 _DEFAULT_BATCH_SIZE = 50_000_000
 
@@ -412,14 +416,104 @@ def _sync_schema(
         update.union_by_name(pa.schema(unchanged_types))
 
 
-def _sync_partition_spec(transaction: Transaction, partition_by: list[str]) -> None:
-    current_fields = {field.name for field in transaction.table_metadata.spec().fields}
-    fields_to_remove = [name for name in current_fields if name not in partition_by]
-    fields_to_add = [col for col in partition_by if col not in current_fields]
+TRANSFORM_LIKE_ENTRY = re.compile(r"\w+\(.*\)")
+
+
+def partition_field_of(
+    entry: str | dict, columns: Collection[str]
+) -> tuple[str, Transform]:
+    """The source column and transform of a `partition_by` entry: a column name,
+    or a dict like {"column": "ordered_at", "transform": "day"}."""
+    from pyiceberg.exceptions import ValidationError
+    from pyiceberg.transforms import (
+        IdentityTransform,
+        UnknownTransform,
+        VoidTransform,
+        parse_transform,
+    )
+
+    if isinstance(entry, str):
+        if entry not in columns and TRANSFORM_LIKE_ENTRY.fullmatch(entry):
+            raise DbtRuntimeError(
+                f"partition_by entry '{entry}' is not a column. Write a partition "
+                "transform as a dict, e.g. "
+                '{"column": "ordered_at", "transform": "day"}.'
+            )
+        column, transform = entry, IdentityTransform()
+    elif isinstance(entry, dict) and set(entry) == {"column", "transform"}:
+        column, spelling = entry["column"], entry["transform"]
+        try:
+            transform = parse_transform(spelling) if isinstance(spelling, str) else None
+        except ValidationError:
+            transform = None
+        if (
+            transform is None
+            or isinstance(transform, (UnknownTransform, VoidTransform))
+            or str(transform) != spelling
+        ):
+            raise DbtRuntimeError(
+                f"partition_by transform '{spelling}' is not supported. See "
+                "https://iceberg.apache.org/spec/#partition-transforms."
+            )
+        if isinstance(transform, IdentityTransform):
+            raise DbtRuntimeError(
+                f"partition_by: write the identity partition on '{column}' as the "
+                "column name instead of a dict."
+            )
+    else:
+        raise DbtRuntimeError(
+            f"partition_by entry {entry!r} must be a column name or a dict with "
+            "the keys 'column' and 'transform'."
+        )
+    if column not in columns:
+        raise DbtRuntimeError(f"partition_by column(s) not found in model: {column}")
+    return column, transform
+
+
+def current_partition_fields(
+    metadata: TableMetadata,
+) -> dict[tuple[str, str], PartitionField]:
+    schema = metadata.schema()
+    return {
+        (schema.find_column_name(field.source_id) or "", str(field.transform)): field
+        for field in metadata.spec().fields
+        if str(field.transform) != "void"
+    }
+
+
+def partition_by_of(metadata: TableMetadata) -> list[str | dict]:
+    """The partition spec of a table, written as `partition_by` entries."""
+    return [
+        column
+        if transform == "identity"
+        else {"column": column, "transform": transform}
+        for column, transform in current_partition_fields(metadata)
+    ]
+
+
+def _sync_partition_spec(
+    transaction: Transaction, partition_by: Sequence[str | dict]
+) -> None:
+    metadata = transaction.table_metadata
+    columns = metadata.schema().column_names
+    current = current_partition_fields(metadata)
+    requested = [partition_field_of(entry, columns) for entry in partition_by]
+    requested_keys = [(column, str(transform)) for column, transform in requested]
+    fields_to_remove = [
+        field for key, field in current.items() if key not in requested_keys
+    ]
+    fields_to_add = [
+        (column, transform)
+        for column, transform in requested
+        if (column, str(transform)) not in current
+    ]
     if not fields_to_remove and not fields_to_add:
         return
     with transaction.update_spec() as update:
-        for name in fields_to_remove:
-            update.remove_field(name)
-        for col in fields_to_add:
-            update.add_identity(col)
+        for field in fields_to_remove:
+            update.remove_field(field.name)
+        for column, transform in fields_to_add:
+            if str(transform) == "identity":
+                update.add_identity(column)
+            else:
+                update.add_field(column, transform)

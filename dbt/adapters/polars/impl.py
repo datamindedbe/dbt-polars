@@ -48,10 +48,12 @@ if TYPE_CHECKING:
     import agate
 
 
-def _normalize_partition_by(partition_by: str | list[str] | None) -> list[str]:
+def _normalize_partition_by(partition_by: str | dict | list | None) -> list:
     if partition_by is None:
         return []
-    return [partition_by] if isinstance(partition_by, str) else list(partition_by)
+    if isinstance(partition_by, str | dict):
+        return [partition_by]
+    return list(partition_by)
 
 
 logger = AdapterLogger("polars")

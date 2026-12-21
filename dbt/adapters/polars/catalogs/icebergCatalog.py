@@ -23,6 +23,8 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     delete_rows_by_keys,
     overwrite_keys_and_append,
     overwrite_window_and_append,
+    partition_by_of,
+    partition_field_of,
     raise_on_ambiguous_merge,
 )
 from dbt.adapters.polars.compute_slots import compute_slots, releases_compute_slot
@@ -404,9 +406,8 @@ class IcebergCatalog(BaseCatalog):
             self._catalog.purge_table(identifier)
             self._invalidate_table_cache(identifier)
 
-    def get_partition_columns(self, relation: PolarsRelation) -> list[str]:
-        tbl = self._load_table(self._id(relation))
-        return [f.name for f in tbl.spec().fields]
+    def get_partition_columns(self, relation: PolarsRelation) -> list[str | dict]:  # type: ignore[override]
+        return partition_by_of(self._load_table(self._id(relation)).metadata)
 
     def write_relation(
         self,
@@ -427,11 +428,8 @@ class IcebergCatalog(BaseCatalog):
             if isinstance(data, pl.LazyFrame)
             else data.to_arrow().schema
         )
-        missing = [c for c in partition_by if c not in arrow_schema.names]
-        if missing:
-            raise DbtRuntimeError(
-                f"partition_by column(s) not found in model: {', '.join(missing)}"
-            )
+        for entry in partition_by:
+            partition_field_of(entry, arrow_schema.names)
 
         if not relation.identifier:
             raise DbtRuntimeError("relation identifier cannot be empty")
