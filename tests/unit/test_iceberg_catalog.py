@@ -11,8 +11,13 @@ from dbt.adapters.polars.catalogs import (
     resolve_catalog_plugin,
 )
 from dbt.adapters.polars.testing import CatalogTests
+from dbt.adapters.polars.utils import polars_version
 
 pytest.importorskip("pyiceberg")
+
+from dbt.adapters.polars.catalogs.iceberg_write_utils import (  # noqa: E402
+    snapshot_files,
+)
 
 
 class TestIcebergCatalog(CatalogTests):
@@ -195,3 +200,93 @@ class TestIcebergCatalog(CatalogTests):
             catalog.write_relation(relation, self.orders, [entry])
 
         assert not catalog.table_exists(relation)
+
+    def overwritten(self, catalog) -> PolarsRelation:
+        """Snapshots: write [0], append [1], append [2], overwrite [10]."""
+        relation = PolarsRelation.create(schema="docs", identifier="history")
+        catalog.write_relation(relation, pl.DataFrame({"id": [0]}), [])
+        for i in (1, 2):
+            catalog.append_relation(relation, pl.DataFrame({"id": [i]}))
+        catalog.write_relation(relation, pl.DataFrame({"id": [10]}), [])
+        return relation
+
+    def iceberg_table(self, catalog, relation):
+        return catalog._catalog.load_table(catalog._id(relation))
+
+    def existing(self, tbl, paths) -> set[str]:
+        return {path for path in paths if tbl.io.new_input(path).exists()}
+
+    def test_vacuum_below_the_table_retention_needs_force(self, catalog):
+        relation = self.overwritten(catalog)
+
+        with pytest.raises(DbtRuntimeError, match="force=true"):
+            catalog.vacuum_relation(relation, 0, False)
+
+        assert len(self.iceberg_table(catalog, relation).metadata.snapshots) == 4
+
+    def test_vacuum_removes_the_files_only_expired_snapshots_use(self, catalog):
+        relation = self.overwritten(catalog)
+        before = self.iceberg_table(catalog, relation)
+        all_files = snapshot_files(before.io, before.metadata.snapshots)
+
+        summary = catalog.vacuum_relation(relation, 0, True)
+
+        after = self.iceberg_table(catalog, relation)
+        kept = snapshot_files(after.io, after.metadata.snapshots, live_only=True)
+        assert summary == "expired 3 snapshot(s), removed 9 file(s)"
+        assert len(after.metadata.snapshots) == 1
+        assert self.existing(after, all_files) == kept
+        assert catalog.get_relation(relation).collect()["id"].to_list() == [10]
+
+    def test_vacuum_keeps_the_files_of_tagged_snapshots(self, catalog):
+        relation = self.overwritten(catalog)
+        tbl = self.iceberg_table(catalog, relation)
+        tagged = tbl.metadata.snapshots[1].snapshot_id
+        tbl.manage_snapshots().create_tag(tagged, "kept").commit()
+
+        catalog.vacuum_relation(relation, 0, True)
+
+        tbl = self.iceberg_table(catalog, relation)
+        assert [s.snapshot_id for s in tbl.metadata.snapshots] == [
+            tagged,
+            tbl.metadata.current_snapshot_id,
+        ]
+        old_rows = tbl.scan(snapshot_id=tagged).to_arrow()["id"].to_pylist()
+        assert sorted(old_rows) == [0, 1]
+
+    def test_vacuum_refuses_a_table_with_gc_disabled(self, catalog):
+        relation = self.overwritten(catalog)
+        tbl = self.iceberg_table(catalog, relation)
+        with tbl.transaction() as transaction:
+            transaction.set_properties({"gc.enabled": "false"})
+
+        with pytest.raises(DbtRuntimeError, match="gc.enabled=false"):
+            catalog.vacuum_relation(relation, 0, True)
+
+    def test_compact_needs_polars_2_2(self, catalog, monkeypatch):
+        relation = self.written_relation(catalog)
+        monkeypatch.setattr(
+            "dbt.adapters.polars.catalogs.icebergCatalog.polars_version",
+            lambda: (2, 1),
+        )
+
+        with pytest.raises(DbtRuntimeError, match=r"needs polars>=2\.2"):
+            catalog.compact_relation(relation)
+
+    @pytest.mark.skipif(
+        polars_version() < (2, 2), reason="rewrite_data_files needs polars>=2.2"
+    )
+    def test_compact_rewrites_the_files_into_one(self, catalog):
+        # Iceberg's binpack rewrites a partition from 5 small files on
+        relation = PolarsRelation.create(schema="docs", identifier="small_files")
+        catalog.write_relation(relation, pl.DataFrame({"id": [0]}), [])
+        for i in range(1, 6):
+            catalog.append_relation(relation, pl.DataFrame({"id": [i]}))
+
+        summary = catalog.compact_relation(relation)
+
+        tbl = self.iceberg_table(catalog, relation)
+        assert summary == "rewrote 6 file(s) into 1"
+        assert len(tbl.inspect.data_files()) == 1
+        assert tbl.current_snapshot().summary.operation.value == "replace"
+        assert sorted(catalog.get_relation(relation).collect()["id"]) == list(range(6))

@@ -41,6 +41,7 @@ from dbt.adapters.polars.utils import (
     in_time_range,
     naive_utc,
     polars_type_name,
+    polars_version,
     resolve_polars_type,
 )
 
@@ -377,8 +378,7 @@ class PolarsAdapter(BaseAdapter):
     @available
     def polars_version(self) -> tuple[int, int]:
         """The installed Polars version as (major, minor), for macros to compare."""
-        major, minor = (int(part) for part in pl.__version__.split(".")[:2])
-        return major, minor
+        return polars_version()
 
     def build_catalog_relation(self, config) -> None:
         return None
@@ -1339,6 +1339,59 @@ class PolarsAdapter(BaseAdapter):
         except DbtRuntimeError:
             # e.g. a deferred relation, which isn't in this project's manifest
             return relation
+
+    def maintained_relation(self, relation: PolarsRelation | str) -> PolarsRelation:
+        """`relation`, or that of the model, seed or snapshot named `relation`
+        (run-operation passes strings)."""
+        if isinstance(relation, str):
+            manifest = self.get_macro_resolver()
+            nodes = [
+                node
+                for node in getattr(manifest, "nodes", {}).values()
+                if node.resource_type in ("model", "seed", "snapshot")
+                and not node.is_ephemeral_model
+                and node.name == relation
+            ]
+            if not nodes:
+                raise DbtRuntimeError(f"No model, seed or snapshot named '{relation}'.")
+            if len(nodes) > 1:
+                raise DbtRuntimeError(
+                    f"'{relation}' names several nodes: "
+                    + ", ".join(sorted(node.unique_id for node in nodes))
+                )
+            relation = PolarsRelation.create_from(
+                quoting=self.config, relation_config=nodes[0]
+            )
+        return self.polars_resolve_relation(relation)
+
+    @available
+    @holds_compute_slot
+    def polars_compact(self, relation: PolarsRelation | str) -> None:
+        relation = self.maintained_relation(relation)
+        catalog = self.get_storage_catalog(relation.catalog)
+        if not catalog.table_exists(relation):
+            logger.info(f"compact: {relation} does not exist, nothing to compact")
+            return
+        logger.info(f"compact {relation}: {catalog.compact_relation(relation)}")
+
+    @available
+    @holds_compute_slot
+    def polars_vacuum(
+        self, relation: PolarsRelation | str, retention_hours: int, force: bool
+    ) -> None:
+        relation = self.maintained_relation(relation)
+        catalog = self.get_storage_catalog(relation.catalog)
+        if not catalog.table_exists(relation):
+            logger.info(f"vacuum: {relation} does not exist, nothing to vacuum")
+            return
+        summary = catalog.vacuum_relation(relation, retention_hours, force)
+        if force:
+            logger.warning(
+                f"vacuum {relation} with force=true: readers of a version older "
+                + f"than {retention_hours} hours, such as long-running queries "
+                + "or time travel, fail once its files are removed."
+            )
+        logger.info(f"vacuum {relation}: {summary}")
 
     def evaluate_compiled_code(
         self, code: str, extra_ctes: list | None

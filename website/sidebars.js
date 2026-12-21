@@ -51,6 +51,7 @@ const sidebars = {
         'guides/source-data',
         'guides/python-models',
         'guides/testing',
+        'guides/table-maintenance',
       ],
     },
     {

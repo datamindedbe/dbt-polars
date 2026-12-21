@@ -3,7 +3,12 @@
 Imports pyiceberg, so only import this module once an Iceberg table is used.
 """
 
-from dbt.adapters.polars.catalogs import IcebergCatalog, IcebergCatalogConfig
+from dbt.adapters.polars.catalogs import (
+    IcebergCatalog,
+    IcebergCatalogConfig,
+    PolarsRelation,
+)
+from dbt_common.exceptions import DbtRuntimeError
 from pyiceberg.catalog.rest.auth import AuthManager
 
 from dbt_polars_catalog_databricks.config import DatabricksCatalogConfig
@@ -48,4 +53,12 @@ class DatabricksIcebergCatalog(IcebergCatalog):
                 **workspace_id_header,
             ),
             project_root="",
+        )
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        raise DbtRuntimeError(
+            "vacuum is not supported on Databricks Iceberg tables: Unity Catalog "
+            "expires snapshots and removes files itself."
         )

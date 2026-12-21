@@ -222,6 +222,27 @@ class BaseCatalog(ABC):
         Runs before every incremental write, also one that rewrites the table.
         """
 
+    def compact_relation(self, relation: PolarsRelation) -> str:
+        """Rewrite the small data files of `relation` into fewer, larger ones.
+
+        Returns a short summary for the log.
+        """
+        raise DbtRuntimeError(
+            f"compact is not supported by the {self.config.type} catalog."
+        )
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        """Remove the files that no version of `relation` within the last
+        `retention_hours` uses. Below the table's own retention only with `force`.
+
+        Returns a short summary for the log.
+        """
+        raise DbtRuntimeError(
+            f"vacuum is not supported by the {self.config.type} catalog."
+        )
+
     def expand_column_types(
         self, goal: PolarsRelation, current: PolarsRelation
     ) -> None:

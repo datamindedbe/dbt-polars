@@ -26,10 +26,11 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     partition_by_of,
     partition_field_of,
     raise_on_ambiguous_merge,
+    snapshot_files,
 )
 from dbt.adapters.polars.compute_slots import compute_slots, releases_compute_slot
 from dbt.adapters.polars.relation import PolarsRelation
-from dbt.adapters.polars.utils import resolve_relative_path
+from dbt.adapters.polars.utils import polars_version, resolve_relative_path
 
 if TYPE_CHECKING:
     from pyiceberg.table import Table
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
 logger = AdapterLogger("polars")
 
 COMMIT_ATTEMPTS = 4
+MS_PER_HOUR = 3_600_000
+# Snapshot retention of a table that doesn't set history.expire.max-snapshot-age-ms
+DEFAULT_SNAPSHOT_RETENTION_MS = 5 * 24 * MS_PER_HOUR
 
 # Reload a table when its vended credentials expire within this many seconds
 CREDENTIAL_EXPIRY_MARGIN = 300
@@ -515,6 +519,101 @@ class IcebergCatalog(BaseCatalog):
             f"{relation.schema}/{relation.identifier}"
         )
         self._commit(self._id(relation), lambda tbl: tbl.delete())
+
+    def compact_relation(self, relation: PolarsRelation) -> str:
+        if relation.file_format is not None:
+            raise self.file_format_not_supported()
+        # Polars' Iceberg compaction (rewrite_data_files) was added in 2.2
+        if polars_version() < (2, 2):
+            raise DbtRuntimeError(
+                f"compact on Iceberg tables needs polars>=2.2, found {pl.__version__}."
+            )
+        identifier = self._id(relation)
+        result: dict[str, int] = {}
+
+        def rewrite_data_files(tbl: Table) -> None:
+            context = pl.SQLContext()
+            context.register_catalog("dbt_polars", self._catalog)
+            result.update(
+                context.execute(
+                    "CALL dbt_polars.system.rewrite_data_files("
+                    + f"table => '{'.'.join(identifier)}')",
+                    eager=True,
+                ).row(0, named=True)
+            )
+
+        self._commit(identifier, rewrite_data_files)
+        self._invalidate_table_cache(identifier)
+        return (
+            f"rewrote {result['rewritten_data_files_count']} file(s) "
+            + f"into {result['added_data_files_count']}"
+        )
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        if relation.file_format is not None:
+            raise self.file_format_not_supported()
+        identifier = self._id(relation)
+        tbl = self._catalog.load_table(identifier)
+        if tbl.properties.get("gc.enabled", "true").lower() == "false":
+            raise DbtRuntimeError(
+                f"vacuum: {relation} has gc.enabled=false, so its files may not "
+                "be removed."
+            )
+        table_retention_ms = int(
+            tbl.properties.get(
+                "history.expire.max-snapshot-age-ms", DEFAULT_SNAPSHOT_RETENTION_MS
+            )
+        )
+        if not force and retention_hours * MS_PER_HOUR < table_retention_ms:
+            raise DbtRuntimeError(
+                f"vacuum: retention_hours={retention_hours} is below the retention "
+                + f"of {relation}, {table_retention_ms / MS_PER_HOUR:g} hours "
+                + "(history.expire.max-snapshot-age-ms). Pass force=true to vacuum "
+                + "below it."
+            )
+
+        cutoff_ms = time.time() * 1000 - retention_hours * MS_PER_HOUR
+        protected = {ref.snapshot_id for ref in tbl.metadata.refs.values()}
+        expired, retained = [], []
+        for snapshot in tbl.metadata.snapshots:
+            if (
+                snapshot.timestamp_ms < cutoff_ms
+                and snapshot.snapshot_id not in protected
+            ):
+                expired.append(snapshot)
+            else:
+                retained.append(snapshot)
+        if not expired:
+            return "no snapshots to expire"
+        expired_ids = {snapshot.snapshot_id for snapshot in expired}
+        # From the metadata before the commit: some catalogs (OneLake) report the
+        # same files under other paths after it.
+        unused_files = snapshot_files(tbl.io, expired) - snapshot_files(
+            tbl.io, retained, live_only=True
+        )
+
+        def expire_snapshots(tbl: Table) -> None:
+            # A retried commit may find them expired by the attempt before
+            remaining = [
+                snapshot_id
+                for snapshot_id in expired_ids
+                if tbl.metadata.snapshot_by_id(snapshot_id) is not None
+            ]
+            if remaining:
+                tbl.maintenance.expire_snapshots().by_ids(remaining).commit()
+
+        self._commit_metadata(identifier, expire_snapshots)
+        self._invalidate_table_cache(identifier)
+        for path in sorted(unused_files):
+            try:
+                tbl.io.delete(path)
+            except FileNotFoundError:
+                pass
+        return (
+            f"expired {len(expired)} snapshot(s), removed {len(unused_files)} file(s)"
+        )
 
     def append_relation(
         self,

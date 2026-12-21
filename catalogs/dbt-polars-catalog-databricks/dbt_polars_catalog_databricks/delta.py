@@ -75,10 +75,10 @@ class StaticTokenCredential:
         return AccessToken(self.token, int(time.time()) + 3600)
 
 
-def delete_azure_directory(uri: str, opts: dict[str, str]) -> None:
-    """Delete an ADLS Gen2 directory with everything in it, with vended credentials."""
+def azure_file_system(uri: str, opts: dict[str, str]):
+    """The ADLS Gen2 file system client of `uri`, with vended credentials, and the
+    path of `uri` in it."""
     try:
-        from azure.core.exceptions import ResourceNotFoundError
         from azure.storage.filedatalake import DataLakeServiceClient
     except ImportError as exc:
         raise DbtRuntimeError(
@@ -96,13 +96,33 @@ def delete_azure_directory(uri: str, opts: dict[str, str]) -> None:
         service = DataLakeServiceClient(
             url, credential=StaticTokenCredential(opts["bearer_token"])
         )
-    directory = service.get_file_system_client(match["container"]).get_directory_client(
-        match["path"]
-    )
+    return service.get_file_system_client(match["container"]), match["path"]
+
+
+def delete_azure_directory(uri: str, opts: dict[str, str]) -> None:
+    """Delete an ADLS Gen2 directory with everything in it, with vended credentials."""
+    file_system, path = azure_file_system(uri, opts)
+    from azure.core.exceptions import ResourceNotFoundError
+
     try:
-        directory.delete_directory()
+        file_system.get_directory_client(path).delete_directory()
     except ResourceNotFoundError:
         pass
+
+
+def delete_azure_files(
+    uri: str, relative_paths: list[str], opts: dict[str, str]
+) -> None:
+    """Delete files under the ADLS Gen2 directory `uri` one by one: the batch delete
+    delta-rs uses is refused for a directory-scoped SAS."""
+    file_system, path = azure_file_system(uri, opts)
+    from azure.core.exceptions import ResourceNotFoundError
+
+    for relative_path in relative_paths:
+        try:
+            file_system.get_file_client(f"{path}/{relative_path}").delete_file()
+        except ResourceNotFoundError:
+            pass
 
 
 class DatabricksDeltaCatalog(StorageCatalog):
@@ -250,6 +270,14 @@ class DatabricksDeltaCatalog(StorageCatalog):
         self, schema_relation: PolarsRelation
     ) -> list[PolarsRelation]:
         return self.unity_catalog.list_relations(schema_relation)
+
+    def delete_files_one_by_one(self, uri: str) -> bool:
+        return uri.startswith("abfss://")
+
+    def delete_files(
+        self, uri: str, relative_paths: list[str], storage_options: dict | None
+    ) -> None:
+        delete_azure_files(uri, relative_paths, storage_options or {})
 
     # ── drop ─────────────────────────────────────────────────────────────────────
 

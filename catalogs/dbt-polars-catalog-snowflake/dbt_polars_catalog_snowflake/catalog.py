@@ -2,7 +2,9 @@ from dbt.adapters.polars.catalogs import (
     CatalogConfig,
     IcebergCatalog,
     IcebergCatalogConfig,
+    PolarsRelation,
 )
+from dbt_common.exceptions import DbtRuntimeError
 
 HORIZON_URI = "https://{account}.snowflakecomputing.com/polaris/api/catalog"
 
@@ -74,3 +76,11 @@ class SnowflakeCatalog(IcebergCatalog):
         self.config = config
         # Horizon writes to a staged table, so new tables are created atomically
         self.atomic_create = True
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        raise DbtRuntimeError(
+            "vacuum is not supported on Snowflake Iceberg tables: Snowflake expires "
+            "snapshots and removes files itself."
+        )

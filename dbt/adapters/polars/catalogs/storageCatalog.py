@@ -59,6 +59,8 @@ class WriteOperation(str, Enum):
     REPLACE_WINDOW = "replace_window"
     SNAPSHOT = "snapshot"
     COMMENT = "comment"
+    COMPACT = "compact"
+    VACUUM = "vacuum"
 
 
 def _unsupported_for_format(method: str, fmt: str) -> NoReturn:
@@ -92,6 +94,18 @@ class StorageCatalog(BaseCatalog):
         """Wraps every write. Code before `yield` runs before the write, code
         after it only once the write succeeded."""
         yield
+
+    def delete_files_one_by_one(self, uri: str) -> bool:
+        """Whether vacuum deletes the files under `uri` with `delete_files` instead
+        of delta-rs, for credentials that delta-rs' batch delete can't use."""
+        return False
+
+    def delete_files(
+        self, uri: str, relative_paths: list[str], storage_options: dict | None
+    ) -> None:
+        """Delete files under `uri`, given relative to it. Required when
+        `delete_files_one_by_one` can be true."""
+        raise NotImplementedError
 
     # ── schema management — abstract, each backend implements ─────────────────
 
@@ -203,6 +217,32 @@ class StorageCatalog(BaseCatalog):
                     storage_options=opts,
                     model_config=model_config,
                 )
+
+    def compact_relation(self, relation: PolarsRelation) -> str:
+        if file_format_of(relation) != "delta":
+            _unsupported_for_format("compact", file_format_of(relation))
+        with self.write_operation(relation, WriteOperation.COMPACT):
+            uri = self.get_uri(relation)
+            removed, added = DeltaFormat.compact(
+                uri, storage_options=self.get_storage_options(uri)
+            )
+        return f"rewrote {removed} file(s) into {added}"
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        if file_format_of(relation) != "delta":
+            _unsupported_for_format("vacuum", file_format_of(relation))
+        with self.write_operation(relation, WriteOperation.VACUUM):
+            uri = self.get_uri(relation)
+            opts = self.get_storage_options(uri)
+            one_by_one = self.delete_files_one_by_one(uri)
+            removed = DeltaFormat.vacuum(
+                uri, retention_hours, force, dry_run=one_by_one, storage_options=opts
+            )
+            if one_by_one:
+                self.delete_files(uri, removed, opts)
+        return f"removed {len(removed)} file(s)"
 
     def append_relation(
         self,

@@ -83,6 +83,8 @@ def test_write_relation_is_wrapped_once(catalog, relation):
             lambda c, r: c.set_comments(r, "table", {"id": "key"}),
             WriteOperation.COMMENT,
         ),
+        (lambda c, r: c.compact_relation(r), WriteOperation.COMPACT),
+        (lambda c, r: c.vacuum_relation(r, 168, False), WriteOperation.VACUUM),
     ],
 )
 def test_each_write_is_wrapped_once(catalog, relation, write, operation):
