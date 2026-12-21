@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- Unrecognized model config keys give an `AdapterEventWarning` instead of an error (#106).
+
 ## v0.6.2
 
 ### Implements
