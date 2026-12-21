@@ -46,7 +46,8 @@ def overwritten(catalog):
 
 
 def parquet_files(catalog, table) -> set[str]:
-    return {path.name for path in Path(catalog.get_uri(table)).glob("*.parquet")}
+    # Polars 2.2 writes appends into a subdirectory per write
+    return {path.name for path in Path(catalog.get_uri(table)).rglob("*.parquet")}
 
 
 def rows(catalog, table) -> list[int]:

@@ -282,7 +282,7 @@ class DatabricksDeltaCatalog(StorageCatalog):
         unused_files = DeltaFormat.vacuum(
             uri, retention_hours, force, dry_run=True, storage_options=opts
         )
-        delete_azure_files(uri, unused_files, opts)
+        delete_azure_files(uri, unused_files, opts or {})
         return f"removed {len(unused_files)} file(s)"
 
     # ── drop ─────────────────────────────────────────────────────────────────────
