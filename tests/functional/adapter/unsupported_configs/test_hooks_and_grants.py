@@ -35,7 +35,7 @@ class TestSqlPreHookFails(PolarsTestMixin):
 
     def test_sql_pre_hook_fails(self, project):
         _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
 
 class TestSqlPostHookFails(PolarsTestMixin):
@@ -49,7 +49,7 @@ class TestSqlPostHookFails(PolarsTestMixin):
 
     def test_sql_post_hook_fails(self, project):
         _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
 
 class TestSnapshotSqlHookFails(PolarsTestMixin):
@@ -59,7 +59,7 @@ class TestSnapshotSqlHookFails(PolarsTestMixin):
 
     def test_snapshot_sql_hook_fails(self, project):
         _, log_output = run_dbt_and_capture(["snapshot"], expect_pass=False)
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
 
 class TestMacroOnlyHookPasses(PolarsTestMixin):
@@ -87,7 +87,7 @@ class TestOnRunStartSqlHookFails(PolarsTestMixin):
 
     def test_on_run_start_sql_hook_fails(self, project):
         _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
 
 class TestOnRunEndSqlHookFails(PolarsTestMixin):
@@ -101,7 +101,7 @@ class TestOnRunEndSqlHookFails(PolarsTestMixin):
 
     def test_on_run_end_sql_hook_fails(self, project):
         _, log_output = run_dbt_and_capture(["run"], expect_pass=False)
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
 
 class TestRunOperationSqlFails(PolarsTestMixin):
@@ -121,13 +121,13 @@ class TestRunOperationSqlFails(PolarsTestMixin):
         _, log_output = run_dbt_and_capture(
             ["run-operation", "--sql", "vacuum"], expect_pass=False
         )
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
     def test_statement_without_fetch_result_fails(self, project):
         _, log_output = run_dbt_and_capture(
             ["run-operation", "run_statement"], expect_pass=False
         )
-        assert "only runs INSERT statements" in log_output
+        assert "Only INSERT statements are supported" in log_output
 
 
 class TestOnRunEndMacroOnlyHookPasses(PolarsTestMixin):

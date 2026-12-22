@@ -1755,24 +1755,17 @@ class PolarsAdapter(BaseAdapter):
         )
 
     def run_statement(self, sql: str) -> AdapterResponse:
-        """Run SQL whose result isn't fetched, as hooks send. Only INSERT."""
-        statements = sqlparse.parse(sql)
-        first_token = statements[0].token_first(skip_cm=True) if statements else None
-        if first_token is None:
+        """Run SQL whose result isn't fetched, such as a hook. Only INSERT
+        statements are supported."""
+        insert = parse_insert(sql)
+        if insert is None:
             return AdapterResponse(_message="OK")
-        keyword = first_token.value.upper()
-        if keyword != "INSERT":
-            raise DbtRuntimeError(
-                "dbt-polars only runs INSERT statements in hooks, run-operation "
-                f"--sql and statement calls without fetch_result, not {keyword}. "
-                "Use macros for other operations."
-            )
-        rows = self.insert_rows(parse_insert(sql))
-        return AdapterResponse(_message=f"INSERT {rows}", rows_affected=rows)
+        self.insert_rows(insert)
+        return AdapterResponse(_message="INSERT")
 
-    def insert_rows(self, insert: InsertStatement) -> int:
+    def insert_rows(self, insert: InsertStatement) -> None:
         """Append the rows of `insert` to its table, as an incremental model with
-        the append strategy does, and return how many rows it wrote."""
+        the append strategy does."""
         connection = self.connections.get_thread_connection()
         credentials = cast(PolarsCredentials, connection.credentials)
         target = insert.target
@@ -1792,20 +1785,20 @@ class PolarsAdapter(BaseAdapter):
         if unknown:
             raise DbtRuntimeError(f"{relation} has no column(s) {', '.join(unknown)}.")
 
-        rows = self._run_sql(insert.source_sql)
-        if rows.width != len(columns):
+        rows = self._run_sql(insert.source_sql, eager=False)
+        source_columns = rows.collect_schema().names()
+        if len(source_columns) != len(columns):
             raise DbtRuntimeError(
                 f"INSERT INTO {relation} names {len(columns)} column(s), but its "
-                f"query returns {rows.width}."
+                f"query returns {len(source_columns)}."
             )
-        rows = rows.rename(dict(zip(rows.columns, columns)))
+        rows = rows.rename(dict(zip(source_columns, columns)))
         rows = rows.with_columns(
             pl.lit(None, dtype=dtype).alias(name)
             for name, dtype in table_schema.items()
             if name not in columns
         ).select(table_schema.names())
         catalog.append_relation(relation, rows)
-        return rows.height
 
     def debug_query(self) -> None:
         self.execute("select 1 as id", fetch=True)

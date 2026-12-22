@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import NamedTuple, TypeGuard
+from typing import NamedTuple, TypeGuard, cast
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -14,10 +14,15 @@ from dbt.adapters.polars.relation import PolarsRelation
 
 RelationKey = tuple[str, str, str]
 
-SUPPORTED_INSERT = (
-    "dbt-polars supports INSERT INTO <table> [(<columns>)] followed by a SELECT "
-    "or VALUES."
-)
+# The INSERT clauses dbt-polars doesn't support, by their name in sqlglot's tree
+UNSUPPORTED_INSERT_CLAUSES = {
+    "overwrite": "INSERT OVERWRITE",
+    "alternative": "INSERT OR",
+    "by_name": "BY NAME",
+    "conflict": "ON CONFLICT",
+    "returning": "RETURNING",
+    "default": "DEFAULT VALUES",
+}
 
 
 class InsertStatement(NamedTuple):
@@ -26,9 +31,26 @@ class InsertStatement(NamedTuple):
     source_sql: str
 
 
-def parse_insert(sql: str) -> InsertStatement:
-    """The target table, column list and source query of an INSERT statement.
-    The source query is cut from `sql`, so it reaches Polars as written."""
+def parse_insert(sql: str) -> InsertStatement | None:
+    """The target table, column list and source query of an INSERT statement,
+    None when `sql` holds no statement. Raises for any other statement. The
+    source query is cut from `sql`, so it reaches Polars as written."""
+    tokens = [
+        token
+        for token in sqlglot.tokenize(sql, read="duckdb")
+        if token.token_type != TokenType.SEMICOLON
+    ]
+    if not tokens:
+        return None
+    keyword = tokens[0].text.upper()
+    if keyword != "INSERT":
+        raise DbtRuntimeError(
+            f"dbt-polars doesn't support {keyword} statements in hooks, "
+            "run-operation --sql or statement calls without fetch_result. "
+            "Only INSERT statements are supported. Use macros for other "
+            "operations."
+        )
+
     try:
         statements = [
             statement
@@ -42,24 +64,28 @@ def parse_insert(sql: str) -> InsertStatement:
             f"Expected one INSERT statement, found {len(statements)}. "
             "Use a separate hook per statement."
         )
-    insert = statements[0]
-    if not isinstance(insert, exp.Insert):
-        raise DbtRuntimeError(SUPPORTED_INSERT)
-    extra_parts = [
-        name
-        for name, value in insert.args.items()
-        if value and name not in ("this", "expression")
-    ]
-    if extra_parts or insert.expression is None:
-        raise DbtRuntimeError(SUPPORTED_INSERT)
+    insert = cast(exp.Insert, statements[0])
+    for name, value in insert.args.items():
+        if value and name not in ("this", "expression"):
+            clause = UNSUPPORTED_INSERT_CLAUSES.get(name, name.upper())
+            raise DbtRuntimeError(
+                f"dbt-polars doesn't support {clause} in INSERT statements."
+            )
+    if insert.expression is None:
+        raise DbtRuntimeError(
+            "dbt-polars doesn't support INSERT statements without a SELECT or VALUES."
+        )
 
     target = insert.this
     columns = None
     if isinstance(target, exp.Schema):
         columns = [column.name for column in target.expressions]
         target = target.this
-    if not isinstance(target, exp.Table) or isinstance(target.this, exp.Dot):
-        raise DbtRuntimeError(SUPPORTED_INSERT)
+    if not isinstance(target, exp.Table):
+        raise DbtRuntimeError(
+            f"dbt-polars doesn't support inserting into {target.sql()}."
+        )
+    _raise_if_a_table_name_has_more_than_three_parts([target])
     if not target.db:
         raise DbtRuntimeError(
             f"INSERT INTO {target.name} needs a schema. Name the table with "

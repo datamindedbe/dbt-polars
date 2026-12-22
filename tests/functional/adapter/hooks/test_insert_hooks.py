@@ -123,7 +123,7 @@ class TestInsertInHooksErrors(PolarsTestMixin):
     @pytest.mark.parametrize(
         "model, message",
         [
-            ("select_hook", "only runs INSERT statements"),
+            ("select_hook", "doesn't support SELECT statements in hooks"),
             ("column_count", "names 2 column(s), but its query returns 1"),
             ("outside_project", "is not a model, seed, snapshot or source"),
             ("into_not_built", "the table doesn't exist yet"),

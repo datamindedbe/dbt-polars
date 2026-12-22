@@ -426,20 +426,25 @@ def test_parse_insert_keeps_the_source_query_as_written():
 
 
 @pytest.mark.parametrize(
-    "sql",
+    "sql, message",
     [
-        "INSERT OVERWRITE sch.t SELECT 1",
-        "INSERT OR REPLACE INTO sch.t SELECT 1",
-        "INSERT INTO sch.t BY NAME SELECT 1 AS id",
-        "INSERT INTO sch.t SELECT 1 ON CONFLICT DO NOTHING",
-        "INSERT INTO sch.t SELECT 1 RETURNING *",
-        "INSERT INTO sch.t DEFAULT VALUES",
-        "WITH q AS (SELECT 1) INSERT INTO sch.t SELECT * FROM q",
-        "INSERT INTO a.b.c.d SELECT 1",
+        ("INSERT OVERWRITE sch.t SELECT 1", "support INSERT OVERWRITE in"),
+        ("INSERT OR REPLACE INTO sch.t SELECT 1", "support INSERT OR in"),
+        ("INSERT INTO sch.t BY NAME SELECT 1 AS id", "support BY NAME in"),
+        ("INSERT INTO sch.t SELECT 1 ON CONFLICT DO NOTHING", "support ON CONFLICT"),
+        ("INSERT INTO sch.t SELECT 1 RETURNING *", "support RETURNING in"),
+        ("INSERT INTO sch.t DEFAULT VALUES", "support DEFAULT VALUES in"),
+        (
+            "WITH q AS (SELECT 1) INSERT INTO sch.t SELECT * FROM q",
+            "support WITH statements",
+        ),
+        ("INSERT INTO a.b.c.d SELECT 1", "expected at most three parts"),
+        ("SELECT 1", "support SELECT statements"),
+        ("REFRESH TABLE sch.t", "support REFRESH statements"),
     ],
 )
-def test_parse_insert_rejects_other_forms(sql):
-    with pytest.raises(DbtRuntimeError, match="INSERT INTO <table>"):
+def test_parse_insert_rejects_other_forms(sql, message):
+    with pytest.raises(DbtRuntimeError, match=message):
         parse_insert(sql)
 
 
@@ -451,3 +456,8 @@ def test_parse_insert_needs_a_schema():
 def test_parse_insert_takes_one_statement():
     with pytest.raises(DbtRuntimeError, match="found 2"):
         parse_insert("INSERT INTO sch.t SELECT 1; INSERT INTO sch.t SELECT 2")
+
+
+@pytest.mark.parametrize("sql", ["", "  ;  ", "-- only a comment"])
+def test_parse_insert_of_no_statement_is_none(sql):
+    assert parse_insert(sql) is None
