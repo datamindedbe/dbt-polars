@@ -27,7 +27,7 @@ Overview of features dbt-polars already supports and plans to support in the fut
 | dbt docs generate | ✅ | |
 | dbt show | ✅ | |
 | dbt clone | ❌️ | |
-| Hooks | ❌️ | |
+| Hooks | 🟡 | INSERT statements and macros |
 | Grants | ❌️ | |
 | Model contracts | ✅ | |
 
