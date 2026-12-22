@@ -41,6 +41,7 @@ from dbt.adapters.polars.utils import (
     in_time_range,
     naive_utc,
     polars_type_name,
+    polars_version,
     resolve_polars_type,
 )
 
@@ -377,8 +378,7 @@ class PolarsAdapter(BaseAdapter):
     @available
     def polars_version(self) -> tuple[int, int]:
         """The installed Polars version as (major, minor), for macros to compare."""
-        major, minor = (int(part) for part in pl.__version__.split(".")[:2])
-        return major, minor
+        return polars_version()
 
     def build_catalog_relation(self, config) -> None:
         return None
@@ -1339,6 +1339,35 @@ class PolarsAdapter(BaseAdapter):
         except DbtRuntimeError:
             # e.g. a deferred relation, which isn't in this project's manifest
             return relation
+
+    @available
+    @holds_compute_slot
+    def polars_compact(self, relation: PolarsRelation) -> None:
+        relation = self.polars_resolve_relation(relation)
+        catalog = self.get_storage_catalog(relation.catalog)
+        if not catalog.table_exists(relation):
+            logger.info(f"compact: {relation} does not exist, nothing to compact")
+            return
+        logger.info(f"compact {relation}: {catalog.compact_relation(relation)}")
+
+    @available
+    @holds_compute_slot
+    def polars_vacuum(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> None:
+        relation = self.polars_resolve_relation(relation)
+        catalog = self.get_storage_catalog(relation.catalog)
+        if not catalog.table_exists(relation):
+            logger.info(f"vacuum: {relation} does not exist, nothing to vacuum")
+            return
+        summary = catalog.vacuum_relation(relation, retention_hours, force)
+        if force:
+            logger.warning(
+                f"vacuum {relation} with force=true: readers of a version older "
+                + f"than {retention_hours} hours, such as long-running queries "
+                + "or time travel, fail once its files are removed."
+            )
+        logger.info(f"vacuum {relation}: {summary}")
 
     def evaluate_compiled_code(
         self, code: str, extra_ctes: list | None

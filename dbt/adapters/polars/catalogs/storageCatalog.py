@@ -59,6 +59,8 @@ class WriteOperation(str, Enum):
     REPLACE_WINDOW = "replace_window"
     SNAPSHOT = "snapshot"
     COMMENT = "comment"
+    COMPACT = "compact"
+    VACUUM = "vacuum"
 
 
 def _unsupported_for_format(method: str, fmt: str) -> NoReturn:
@@ -203,6 +205,31 @@ class StorageCatalog(BaseCatalog):
                     storage_options=opts,
                     model_config=model_config,
                 )
+
+    def compact_relation(self, relation: PolarsRelation) -> str:
+        if file_format_of(relation) != "delta":
+            _unsupported_for_format("compact", file_format_of(relation))
+        with self.write_operation(relation, WriteOperation.COMPACT):
+            uri = self.get_uri(relation)
+            removed, added = DeltaFormat.compact(
+                uri, storage_options=self.get_storage_options(uri)
+            )
+        return f"rewrote {removed} file(s) into {added}"
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        if file_format_of(relation) != "delta":
+            _unsupported_for_format("vacuum", file_format_of(relation))
+        with self.write_operation(relation, WriteOperation.VACUUM):
+            uri = self.get_uri(relation)
+            removed = DeltaFormat.vacuum(
+                uri,
+                retention_hours,
+                force,
+                storage_options=self.get_storage_options(uri),
+            )
+        return f"removed {len(removed)} file(s)"
 
     def append_relation(
         self,

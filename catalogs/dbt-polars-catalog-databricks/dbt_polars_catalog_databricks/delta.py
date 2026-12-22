@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import polars as pl
 from dbt.adapters.events.logging import AdapterLogger
 from dbt.adapters.polars.catalogs import (
+    DeltaFormat,
     PolarsRelation,
     StorageCatalog,
     WriteOperation,
@@ -75,10 +76,10 @@ class StaticTokenCredential:
         return AccessToken(self.token, int(time.time()) + 3600)
 
 
-def delete_azure_directory(uri: str, opts: dict[str, str]) -> None:
-    """Delete an ADLS Gen2 directory with everything in it, with vended credentials."""
+def azure_file_system(uri: str, opts: dict[str, str]):
+    """The ADLS Gen2 file system client of `uri`, with vended credentials, and the
+    path of `uri` in it."""
     try:
-        from azure.core.exceptions import ResourceNotFoundError
         from azure.storage.filedatalake import DataLakeServiceClient
     except ImportError as exc:
         raise DbtRuntimeError(
@@ -96,13 +97,33 @@ def delete_azure_directory(uri: str, opts: dict[str, str]) -> None:
         service = DataLakeServiceClient(
             url, credential=StaticTokenCredential(opts["bearer_token"])
         )
-    directory = service.get_file_system_client(match["container"]).get_directory_client(
-        match["path"]
-    )
+    return service.get_file_system_client(match["container"]), match["path"]
+
+
+def delete_azure_directory(uri: str, opts: dict[str, str]) -> None:
+    """Delete an ADLS Gen2 directory with everything in it, with vended credentials."""
+    file_system, path = azure_file_system(uri, opts)
+    from azure.core.exceptions import ResourceNotFoundError
+
     try:
-        directory.delete_directory()
+        file_system.get_directory_client(path).delete_directory()
     except ResourceNotFoundError:
         pass
+
+
+def delete_azure_files(
+    uri: str, relative_paths: list[str], opts: dict[str, str]
+) -> None:
+    """Delete files under the ADLS Gen2 directory `uri` one by one: the batch delete
+    delta-rs uses is refused for a directory-scoped SAS."""
+    file_system, path = azure_file_system(uri, opts)
+    from azure.core.exceptions import ResourceNotFoundError
+
+    for relative_path in relative_paths:
+        try:
+            file_system.get_file_client(f"{path}/{relative_path}").delete_file()
+        except ResourceNotFoundError:
+            pass
 
 
 class DatabricksDeltaCatalog(StorageCatalog):
@@ -250,6 +271,19 @@ class DatabricksDeltaCatalog(StorageCatalog):
         self, schema_relation: PolarsRelation
     ) -> list[PolarsRelation]:
         return self.unity_catalog.list_relations(schema_relation)
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        uri = self.get_uri(relation)
+        if not uri.startswith("abfss://"):
+            return super().vacuum_relation(relation, retention_hours, force)
+        opts = self.get_storage_options(uri)
+        unused_files = DeltaFormat.vacuum(
+            uri, retention_hours, force, dry_run=True, storage_options=opts
+        )
+        delete_azure_files(uri, unused_files, opts or {})
+        return f"removed {len(unused_files)} file(s)"
 
     # ── drop ─────────────────────────────────────────────────────────────────────
 

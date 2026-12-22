@@ -4,6 +4,7 @@ from typing import cast
 
 from dbt_common.exceptions import DbtRuntimeError
 from deltalake import DeltaTable
+from deltalake.exceptions import DeltaError
 
 import polars as pl
 from dbt.adapters.polars.catalogs.baseCatalog import get_write_options
@@ -280,6 +281,43 @@ class DeltaFormat:
         storage_options: dict[str, str] | None = None,
     ) -> None:
         DeltaTable(str(path), storage_options=storage_options).delete()
+
+    @staticmethod
+    def compact(
+        path: str | Path,
+        storage_options: dict[str, str] | None = None,
+    ) -> tuple[int, int]:
+        """Returns the numbers of removed and added files."""
+        metrics = DeltaTable(
+            str(path), storage_options=storage_options
+        ).optimize.compact()
+        return metrics["numFilesRemoved"], metrics["numFilesAdded"]
+
+    @staticmethod
+    def vacuum(
+        path: str | Path,
+        retention_hours: int,
+        force: bool,
+        dry_run: bool = False,
+        storage_options: dict[str, str] | None = None,
+    ) -> list[str]:
+        """Returns the files vacuum removes (or, with `dry_run`, would remove),
+        relative to the table root."""
+        table = DeltaTable(str(path), storage_options=storage_options)
+        try:
+            return table.vacuum(
+                retention_hours=retention_hours,
+                dry_run=dry_run,
+                enforce_retention_duration=not force,
+            )
+        except DeltaError as exc:
+            if "Invalid retention period" not in str(exc):
+                raise
+            raise DbtRuntimeError(
+                f"vacuum: retention_hours={retention_hours} is below the table's "
+                "retention (delta.deletedFileRetentionDuration). Pass force=true "
+                f"to vacuum below it. {exc}"
+            ) from exc
 
     @staticmethod
     def apply_snapshot(

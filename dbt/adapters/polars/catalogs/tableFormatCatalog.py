@@ -174,6 +174,16 @@ class TableFormatCatalog(BaseCatalog):
     ) -> None:
         self.catalog_for_existing(relation).truncate_relation(relation, model_config)
 
+    def compact_relation(self, relation: PolarsRelation) -> str:
+        return self.catalog_for_existing(relation).compact_relation(relation)
+
+    def vacuum_relation(
+        self, relation: PolarsRelation, retention_hours: int, force: bool
+    ) -> str:
+        return self.catalog_for_existing(relation).vacuum_relation(
+            relation, retention_hours, force
+        )
+
     def append_relation(
         self,
         relation: PolarsRelation,

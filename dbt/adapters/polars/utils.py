@@ -74,6 +74,12 @@ POLARS_TYPE_MAP: dict[str, type[pl.DataType]] = {
 DTYPE_READ_OPTIONS = ("schema", "schema_overrides", "hive_schema")
 
 
+def polars_version() -> tuple[int, int]:
+    """The installed Polars version as (major, minor)."""
+    major, minor = (int(part) for part in pl.__version__.split(".")[:2])
+    return major, minor
+
+
 def resolve_relative_path(path: str | Path, project_root: str) -> Path:
     """Resolve `path` against `project_root` if it is not already absolute."""
     path = Path(path)

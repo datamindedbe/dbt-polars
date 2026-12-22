@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from pyiceberg.schema import Schema
     from pyiceberg.table import Table, Transaction
     from pyiceberg.table.metadata import TableMetadata
+    from pyiceberg.table.snapshots import Snapshot
     from pyiceberg.table.update.snapshot import _SnapshotProducer
     from pyiceberg.transforms import Transform
 
@@ -94,6 +95,28 @@ def _append_in_single_snapshot(
     containing multiple snapshots."""
     with transaction.update_snapshot().fast_append() as snapshot_writer:
         _write_data_files(snapshot_writer, transaction, io, data, model_config)
+
+
+def snapshot_files(
+    io: FileIO, snapshots: Iterable[Snapshot], live_only: bool = False
+) -> set[str]:
+    """The manifest lists, manifests, and data and delete files of `snapshots`.
+
+    With `live_only`, the files a manifest lists as deleted are left out: only the
+    snapshots before the one that deleted them read them.
+    """
+    paths: set[str] = set()
+    read_manifests: set[str] = set()
+    for snapshot in snapshots:
+        paths.add(snapshot.manifest_list)
+        for manifest in snapshot.manifests(io):
+            paths.add(manifest.manifest_path)
+            if manifest.manifest_path in read_manifests:
+                continue
+            read_manifests.add(manifest.manifest_path)
+            for entry in manifest.fetch_manifest_entry(io, discard_deleted=live_only):
+                paths.add(entry.data_file.file_path)
+    return paths
 
 
 def _replace_in_single_snapshot(
