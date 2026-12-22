@@ -22,6 +22,7 @@ from dbt_common.clients.agate_helper import (
 )
 from dbt_common.clients.agate_helper import (
     Number,
+    empty_table,
     table_from_data,
 )
 from dbt_common.contracts.constraints import ConstraintType
@@ -36,7 +37,11 @@ from dbt.adapters.polars.connections import PolarsConnectionManager, PolarsCrede
 from dbt.adapters.polars.fixtures import fixture_frame
 from dbt.adapters.polars.model_contract import ModelContract, RowGuard
 from dbt.adapters.polars.relation import PolarsRelation
-from dbt.adapters.polars.sql_rewrite import parse_and_rewrite
+from dbt.adapters.polars.sql_rewrite import (
+    InsertStatement,
+    parse_and_rewrite,
+    parse_insert,
+)
 from dbt.adapters.polars.utils import (
     in_time_range,
     naive_utc,
@@ -715,9 +720,8 @@ class PolarsAdapter(BaseAdapter):
         source_info = self._source_configs.get((database, schema, identifier))
         if source_info is None:
             raise DbtRuntimeError(
-                "Could not find config for relation "
-                + f"'{database}.{schema}.{identifier}'. "
-                + "This is likely a bug in the dbt-polars adapter."
+                f"'{database}.{schema}.{identifier}' is not a model, seed, "
+                "snapshot or source in this project."
             )
         relation = PolarsRelation.create(
             database=database,
@@ -1741,10 +1745,7 @@ class PolarsAdapter(BaseAdapter):
         limit: int | None = None,
     ) -> tuple[AdapterResponse, agate.Table]:
         if not fetch:
-            raise DbtRuntimeError(
-                "dbt-polars does not support SQL in hooks, run-operation --sql or "
-                + "statement calls without fetch_result, use macros instead."
-            )
+            return self.run_statement(sql), empty_table()
 
         df = self._run_sql(sql, extra_frames=self.show_frames or None)
         if limit is not None and limit >= 0:
@@ -1752,6 +1753,59 @@ class PolarsAdapter(BaseAdapter):
         return AdapterResponse(_message="OK"), table_from_data(
             df.to_dicts(), df.columns
         )
+
+    def run_statement(self, sql: str) -> AdapterResponse:
+        """Run SQL whose result isn't fetched, as hooks send. Only INSERT."""
+        statements = sqlparse.parse(sql)
+        first_token = statements[0].token_first(skip_cm=True) if statements else None
+        if first_token is None:
+            return AdapterResponse(_message="OK")
+        keyword = first_token.value.upper()
+        if keyword != "INSERT":
+            raise DbtRuntimeError(
+                "dbt-polars only runs INSERT statements in hooks, run-operation "
+                f"--sql and statement calls without fetch_result, not {keyword}. "
+                "Use macros for other operations."
+            )
+        rows = self.insert_rows(parse_insert(sql))
+        return AdapterResponse(_message=f"INSERT {rows}", rows_affected=rows)
+
+    def insert_rows(self, insert: InsertStatement) -> int:
+        """Append the rows of `insert` to its table, as an incremental model with
+        the append strategy does, and return how many rows it wrote."""
+        connection = self.connections.get_thread_connection()
+        credentials = cast(PolarsCredentials, connection.credentials)
+        target = insert.target
+        relation = self._resolve_relation(
+            target.database or credentials.catalog,
+            cast(str, target.schema),
+            cast(str, target.identifier),
+        )
+        catalog = self.catalog_for_relation(relation)
+        if not relation.external_location and not catalog.table_exists(relation):
+            raise DbtRuntimeError(
+                f"Cannot insert into {relation}: the table doesn't exist yet."
+            )
+        table_schema = catalog.get_relation(relation).collect_schema()
+        columns = insert.columns or table_schema.names()
+        unknown = [column for column in columns if column not in table_schema]
+        if unknown:
+            raise DbtRuntimeError(f"{relation} has no column(s) {', '.join(unknown)}.")
+
+        rows = self._run_sql(insert.source_sql)
+        if rows.width != len(columns):
+            raise DbtRuntimeError(
+                f"INSERT INTO {relation} names {len(columns)} column(s), but its "
+                f"query returns {rows.width}."
+            )
+        rows = rows.rename(dict(zip(rows.columns, columns)))
+        rows = rows.with_columns(
+            pl.lit(None, dtype=dtype).alias(name)
+            for name, dtype in table_schema.items()
+            if name not in columns
+        ).select(table_schema.names())
+        catalog.append_relation(relation, rows)
+        return rows.height
 
     def debug_query(self) -> None:
         self.execute("select 1 as id", fetch=True)

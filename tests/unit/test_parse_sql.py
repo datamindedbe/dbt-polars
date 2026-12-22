@@ -17,6 +17,7 @@ from dbt.adapters.polars.sql_rewrite import (
     _replace_qualified_tables_with_flat_names,
     _resolve_qualifier_in_enclosing_scopes,
     parse_and_rewrite,
+    parse_insert,
 )
 
 
@@ -400,3 +401,53 @@ def test_raise_if_unsafe_qualifier_allows_a_colliding_name_resolved_via_a_cte():
         )
         is None
     )
+
+
+def test_parse_insert_with_a_column_list_and_values():
+    insert = parse_insert(
+        'INSERT INTO "db"."sch"."files" (model, "file name") '
+        "/* ) */ VALUES ('a', 'x.csv'), ('b', 'y.csv');"
+    )
+
+    assert (insert.target.database, insert.target.schema) == ("db", "sch")
+    assert insert.target.identifier == "files"
+    assert insert.columns == ["model", "file name"]
+    assert insert.source_sql == "VALUES ('a', 'x.csv'), ('b', 'y.csv')"
+
+
+def test_parse_insert_keeps_the_source_query_as_written():
+    insert = parse_insert(
+        "insert into sch.files\n  with q as (select [1, 2] as l) select * from q"
+    )
+
+    assert insert.target.database is None
+    assert insert.columns is None
+    assert insert.source_sql == "with q as (select [1, 2] as l) select * from q"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "INSERT OVERWRITE sch.t SELECT 1",
+        "INSERT OR REPLACE INTO sch.t SELECT 1",
+        "INSERT INTO sch.t BY NAME SELECT 1 AS id",
+        "INSERT INTO sch.t SELECT 1 ON CONFLICT DO NOTHING",
+        "INSERT INTO sch.t SELECT 1 RETURNING *",
+        "INSERT INTO sch.t DEFAULT VALUES",
+        "WITH q AS (SELECT 1) INSERT INTO sch.t SELECT * FROM q",
+        "INSERT INTO a.b.c.d SELECT 1",
+    ],
+)
+def test_parse_insert_rejects_other_forms(sql):
+    with pytest.raises(DbtRuntimeError, match="INSERT INTO <table>"):
+        parse_insert(sql)
+
+
+def test_parse_insert_needs_a_schema():
+    with pytest.raises(DbtRuntimeError, match="needs a schema"):
+        parse_insert("INSERT INTO t SELECT 1")
+
+
+def test_parse_insert_takes_one_statement():
+    with pytest.raises(DbtRuntimeError, match="found 2"):
+        parse_insert("INSERT INTO sch.t SELECT 1; INSERT INTO sch.t SELECT 2")

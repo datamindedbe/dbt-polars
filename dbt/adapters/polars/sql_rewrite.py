@@ -1,16 +1,94 @@
 from __future__ import annotations
 
-from typing import TypeGuard
+from typing import NamedTuple, TypeGuard
 
 import sqlglot
 import sqlglot.expressions as exp
 from dbt.adapters.contracts.relation import RelationType
 from dbt_common.exceptions import DbtRuntimeError
+from sqlglot.errors import ParseError
 from sqlglot.optimizer.scope import Scope, traverse_scope
+from sqlglot.tokens import TokenType
 
 from dbt.adapters.polars.relation import PolarsRelation
 
 RelationKey = tuple[str, str, str]
+
+SUPPORTED_INSERT = (
+    "dbt-polars supports INSERT INTO <table> [(<columns>)] followed by a SELECT "
+    "or VALUES."
+)
+
+
+class InsertStatement(NamedTuple):
+    target: PolarsRelation
+    columns: list[str] | None
+    source_sql: str
+
+
+def parse_insert(sql: str) -> InsertStatement:
+    """The target table, column list and source query of an INSERT statement.
+    The source query is cut from `sql`, so it reaches Polars as written."""
+    try:
+        statements = [
+            statement
+            for statement in sqlglot.parse(sql, read="duckdb")
+            if statement is not None
+        ]
+    except ParseError as e:
+        raise DbtRuntimeError(f"Could not parse the INSERT statement: {e}") from e
+    if len(statements) != 1:
+        raise DbtRuntimeError(
+            f"Expected one INSERT statement, found {len(statements)}. "
+            "Use a separate hook per statement."
+        )
+    insert = statements[0]
+    if not isinstance(insert, exp.Insert):
+        raise DbtRuntimeError(SUPPORTED_INSERT)
+    extra_parts = [
+        name
+        for name, value in insert.args.items()
+        if value and name not in ("this", "expression")
+    ]
+    if extra_parts or insert.expression is None:
+        raise DbtRuntimeError(SUPPORTED_INSERT)
+
+    target = insert.this
+    columns = None
+    if isinstance(target, exp.Schema):
+        columns = [column.name for column in target.expressions]
+        target = target.this
+    if not isinstance(target, exp.Table) or isinstance(target.this, exp.Dot):
+        raise DbtRuntimeError(SUPPORTED_INSERT)
+    if not target.db:
+        raise DbtRuntimeError(
+            f"INSERT INTO {target.name} needs a schema. Name the table with "
+            "ref(), source() or this."
+        )
+    last_name_part = insert.this.expressions[-1] if columns else target.this
+
+    return InsertStatement(
+        target=PolarsRelation.create(
+            database=target.catalog or None,
+            schema=target.db,
+            identifier=target.name,
+            type=RelationType.Table,
+        ),
+        columns=columns,
+        source_sql=source_after(sql, last_name_part.meta["end"], columns is not None),
+    )
+
+
+def source_after(sql: str, name_end: int, has_column_list: bool) -> str:
+    """The text of the query that follows the target name ending at `name_end`."""
+    tokens = [
+        token
+        for token in sqlglot.tokenize(sql, read="duckdb")
+        if token.start > name_end and token.token_type != TokenType.SEMICOLON
+    ]
+    if has_column_list:
+        tokens = tokens[1:]  # the column list's closing parenthesis
+    return sql[tokens[0].start : tokens[-1].end + 1]
 
 
 def parse_and_rewrite(sql: str) -> tuple[str, dict[str, PolarsRelation]]:
