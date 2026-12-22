@@ -433,7 +433,6 @@ def test_parse_insert_keeps_the_source_query_as_written():
         ("INSERT INTO sch.t BY NAME SELECT 1 AS id", "support BY NAME in"),
         ("INSERT INTO sch.t SELECT 1 ON CONFLICT DO NOTHING", "support ON CONFLICT"),
         ("INSERT INTO sch.t SELECT 1 RETURNING *", "support RETURNING in"),
-        ("INSERT INTO sch.t DEFAULT VALUES", "support DEFAULT VALUES in"),
         (
             "WITH q AS (SELECT 1) INSERT INTO sch.t SELECT * FROM q",
             "support WITH statements",

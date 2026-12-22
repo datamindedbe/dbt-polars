@@ -9,7 +9,7 @@ processed_files_sql = """
 select
   cast(null as varchar) as model,
   cast(null as varchar) as csv_filename,
-  cast(null as timestamptz) as processed_at
+  cast(null as timestamp) as processed_at
 limit 0
 """
 
@@ -19,11 +19,11 @@ orders_sql = (
     "-- depends_on: {{ ref('processed_files') }}\n"
     "{{ config(materialized='table', post_hook=["
     f'"INSERT INTO {processed_files} (model, csv_filename, processed_at) '
-    "SELECT '{{ this.identifier }}', p, CAST(now() AS TIMESTAMPTZ) "
+    "SELECT '{{ this.identifier }}', p, TIMESTAMP '2026-12-12 00:00:00' "
     "FROM (VALUES ('a.csv'), ('b.csv')) "
     'AS t(p)", '
-    f'"INSERT INTO {processed_files} VALUES '
-    "('all_columns', 'c.csv', CAST('2026-12-12 00:00:00+00' AS TIMESTAMPTZ))\", "
+    f'"INSERT INTO {processed_files} '
+    "SELECT 'all_columns', 'c.csv', TIMESTAMP '2026-12-12 00:00:00'\", "
     f"\"INSERT INTO {processed_files} (model) VALUES ('subset')\", "
     f'"INSERT INTO {processed_files} (model, csv_filename) '
     "SELECT 'from_this', CAST(id AS VARCHAR) FROM {{ this }}\""
