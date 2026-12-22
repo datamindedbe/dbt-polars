@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0
+
 ### Implements
 
 - [Iceberg Catalog] `partition_by` takes partition transforms, such as `{"column": "ordered_at", "transform": "day"}` or `{"column": "id", "transform": "bucket[16]"}`. Incremental models can now also write to tables that another engine partitioned with transforms. Adds `pyiceberg-core` to the `iceberg` extra.
