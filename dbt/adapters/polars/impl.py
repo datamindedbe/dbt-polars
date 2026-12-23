@@ -1548,8 +1548,6 @@ class PolarsAdapter(BaseAdapter):
         else:
             source_df = source_df.with_columns(pl.lit(now).alias("dbt_updated_at"))
 
-        source_df = _add_scd_id(source_df, unique_key)
-
         valid_to_sentinel: object = None
         if valid_to_current_expr:
             valid_to_sentinel = pl.select(
@@ -1576,7 +1574,8 @@ class PolarsAdapter(BaseAdapter):
             )
         else:
             open_valid_to = pl.lit(valid_to_sentinel).cast(pl.Datetime("us"))
-            first_df = source_df.with_columns(
+            # The first run inserts every row, so every row gets an id
+            first_df = _add_scd_id(source_df, unique_key).with_columns(
                 [
                     pl.col("dbt_updated_at").alias("dbt_valid_from"),
                     open_valid_to.alias("dbt_valid_to"),
@@ -1685,7 +1684,9 @@ class PolarsAdapter(BaseAdapter):
 
         new_keys = source_for_join.join(existing_for_join, on=keys, how="anti")
         changed_new = source_for_join.join(changed.select(keys), on=keys, how="semi")
-        base = pl.concat([new_keys, changed_new]).with_columns(
+        # Only the rows inserted get an id. Hashing is a Python call per row, so doing
+        # it for the whole source would cost more than all the joins above.
+        base = _add_scd_id(pl.concat([new_keys, changed_new]), unique_key).with_columns(
             pl.col("dbt_updated_at").alias("dbt_valid_from")
         )
         if hard_deletes == "new_record":
