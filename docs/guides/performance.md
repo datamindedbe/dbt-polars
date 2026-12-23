@@ -250,6 +250,18 @@ dbt-polars writes Iceberg tables in batches of rows. Polars computes one batch a
 
 The default is 50,000,000 rows. A smaller batch size lowers the memory use of a model, but writes more and smaller data files. Batches only apply to lazy results. A Python model that returns a DataFrame already holds all its data in memory.
 
+### Writing with Polars' native sink
+
+Set `native_sink` to write an unpartitioned table with Polars' own streaming Parquet sink instead of in batches. It streams the result to storage while it is computed, which uses less memory and is usually faster:
+
+```sql
+{{ config(materialized="table", write_options={"native_sink": true}) }}
+```
+
+It applies to table models and to the append and microbatch incremental strategies. Partitioned tables, the merge and delete+insert strategies, and Python models that return a DataFrame are written as before. The size of the files follows the `write.target-file-size-bytes` property of the table, and `batch_size` is not used.
+
+The Polars functions it relies on are marked as unstable, so a new Polars version can break it.
+
 ## Merging into Delta tables
 
 The merge and delete+insert incremental strategies on Delta tables run delta-rs' merge. It holds the new rows of the model in memory, and reads the files of the table that the new rows can match. Three things keep its memory use down.
