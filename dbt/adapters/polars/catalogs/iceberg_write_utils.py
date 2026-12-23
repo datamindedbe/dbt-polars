@@ -25,6 +25,23 @@ if TYPE_CHECKING:
 _DEFAULT_BATCH_SIZE = 50_000_000
 
 
+def with_microsecond_times(schema: pa.Schema) -> pa.Schema:
+    """Polars exports time columns in nanoseconds, Iceberg only has microseconds."""
+    import pyarrow as pa
+
+    for index, field in enumerate(schema):
+        if pa.types.is_time64(field.type):
+            schema = schema.set(index, field.with_type(pa.time64("us")))
+    return schema
+
+
+def to_iceberg_arrow(df: pl.DataFrame) -> pa.Table:
+    table = df.to_arrow()
+    schema = with_microsecond_times(table.schema)
+    # Not safe: anything below a microsecond is cut off instead of raising
+    return table if schema == table.schema else table.cast(schema, safe=False)
+
+
 def _iter_arrow_batches(
     data: pl.DataFrame | pl.LazyFrame, model_config: dict
 ) -> Iterator[pa.Table]:
@@ -36,11 +53,11 @@ def _iter_arrow_batches(
             for batch in data.collect_batches(
                 chunk_size=batch_size, engine="streaming", maintain_order=False
             ):
-                yield batch.to_arrow()
+                yield to_iceberg_arrow(batch)
         else:
-            yield data.collect().to_arrow()
+            yield to_iceberg_arrow(data.collect())
     else:
-        yield data.to_arrow()
+        yield to_iceberg_arrow(data)
 
 
 def _delete_current_data_files(
@@ -232,7 +249,7 @@ def delete_rows_where(
             for data_file in _dataframe_to_data_files(
                 table_metadata=transaction.table_metadata,
                 write_uuid=snapshot_writer.commit_uuid,
-                df=kept_rows.to_arrow(),
+                df=to_iceberg_arrow(kept_rows),
                 io=io,
                 counter=counter,
             ):

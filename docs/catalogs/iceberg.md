@@ -20,7 +20,7 @@ dedicated [Databricks](databricks.md), [Snowflake](snowflake.md) or
 
 | Feature | Status | Remarks |
 |---|---|---|
-| Read/write Iceberg tables | ✅ | Unsigned integer columns are written as signed, since Iceberg has no unsigned types |
+| Read/write Iceberg tables | ✅ | Unsigned integer columns are written as signed, since Iceberg has no unsigned types, and time columns with microsecond precision |
 | All catalogs supported by pyiceberg | ✅ | E.g. REST, SQL, Hive and Glue, see [pyiceberg's catalogs](https://py.iceberg.apache.org/configuration/) |
 
 ## Installation

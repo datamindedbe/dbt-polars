@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, time
 
 import polars as pl
 import pytest
@@ -200,6 +200,95 @@ class TestIcebergCatalog(CatalogTests):
             catalog.write_relation(relation, self.orders, [entry])
 
         assert not catalog.table_exists(relation)
+
+    shifts = pl.DataFrame(
+        {
+            "id": [1, 2],
+            "day": [datetime(2026, 1, 1), datetime(2026, 1, 2)],
+            "starts_at": [time(8, 30, 0, 5), None],
+        }
+    )
+
+    @pytest.mark.parametrize("lazy", [True, False])
+    def test_time_columns_are_written(self, catalog, lazy):
+        relation = PolarsRelation.create(schema="docs", identifier="shifts")
+
+        for _ in range(2):  # create the table, then replace it
+            data = self.shifts.lazy() if lazy else self.shifts
+            catalog.write_relation(relation, data, ["starts_at"])
+
+        table = catalog.get_relation(relation).sort("id").collect()
+        assert table.equals(self.shifts)
+
+    def test_times_below_a_microsecond_are_cut_off(self, catalog):
+        relation = PolarsRelation.create(schema="docs", identifier="shifts")
+        nanoseconds = pl.DataFrame({"at": pl.Series([1999]).cast(pl.Time)})
+
+        catalog.write_relation(relation, nanoseconds, [])
+
+        assert catalog.get_relation(relation).collect()["at"].to_list() == [
+            time(0, 0, 0, 1)
+        ]
+
+    @pytest.mark.parametrize("new_column", [False, True])
+    @pytest.mark.parametrize(
+        "write",
+        [
+            lambda c, rel, new: c.append_relation(rel, new, True),
+            lambda c, rel, new: c.append_relation(rel, new.lazy(), True),
+            lambda c, rel, new: c.merge_relation(
+                rel, new, ["id"], allow_schema_evolution=True
+            ),
+            lambda c, rel, new: c.merge_relation(
+                rel, new, ["id"], ["day"], allow_schema_evolution=True
+            ),
+            lambda c, rel, new: c.delete_insert_relation(
+                rel, new, ["id"], allow_schema_evolution=True
+            ),
+            lambda c, rel, new: c.replace_window_relation(
+                rel,
+                new.lazy(),
+                "day",
+                datetime(2026, 1, 2),
+                datetime(2026, 1, 3),
+                allow_schema_evolution=True,
+            ),
+        ],
+        ids=[
+            "append",
+            "lazy_append",
+            "merge",
+            "partial",
+            "delete_insert",
+            "microbatch",
+        ],
+    )
+    def test_incremental_writes_take_time_columns(self, catalog, write, new_column):
+        relation = PolarsRelation.create(schema="docs", identifier="shifts")
+        existing, new = self.shifts.head(1), self.shifts.tail(1)
+        new = new.with_columns(starts_at=pl.lit(time(9)))
+        if new_column:
+            existing = existing.drop("starts_at")
+        catalog.write_relation(relation, existing, [])
+
+        write(catalog, relation, new)
+
+        table = catalog.get_relation(relation).sort("id").collect()
+        expected = pl.concat([existing, new], how="diagonal")
+        assert table.equals(expected.select(table.columns))
+
+    def test_rewritten_rows_keep_their_times(self, catalog):
+        relation = PolarsRelation.create(schema="docs", identifier="shifts")
+        catalog.write_relation(relation, self.shifts, [])
+        changed = self.shifts.tail(1).with_columns(starts_at=pl.lit(time(9)))
+
+        catalog.merge_relation(relation, changed, ["id"])
+        catalog.apply_snapshot_delta(
+            relation, changed, changed.with_columns(pl.col("id") + 1), scd_id_col="id"
+        )
+
+        times = catalog.get_relation(relation).sort("id").collect()["starts_at"]
+        assert times.to_list() == [time(8, 30, 0, 5), time(9), time(9)]
 
     def overwritten(self, catalog) -> PolarsRelation:
         """Snapshots: write [0], append [1], append [2], overwrite [10]."""
