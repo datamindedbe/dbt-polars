@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- [Iceberg Catalog] Tables are written in batches of 256 MiB by default instead of 50,000,000 rows, so models no longer hold most tables in memory whole (#113). `batch_size` in `write_options` also takes a size, such as `"1GiB"`.
+
 ## v0.7.0
 
 ### Implements
