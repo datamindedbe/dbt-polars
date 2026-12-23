@@ -693,7 +693,14 @@ class IcebergCatalog(BaseCatalog):
             with tbl.transaction() as transaction:
                 with transaction.update_snapshot().overwrite() as snapshot_writer:
                     matched_existing = delete_rows_by_keys(
-                        tbl, transaction, snapshot_writer, tbl.io, keys, df, counter
+                        tbl,
+                        transaction,
+                        snapshot_writer,
+                        tbl.io,
+                        keys,
+                        df,
+                        counter,
+                        return_all_columns=True,
                     )
                     raise_on_ambiguous_merge(matched_existing, df, keys)
                     matched_keys = matched_existing.select(keys)

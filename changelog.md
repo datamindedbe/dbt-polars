@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- [Iceberg Catalog] Merge and delete+insert keep only the keys of the rows they replace in memory, instead of every column. A merge with `merge_update_columns` or `merge_exclude_columns` still needs the whole rows.
+
 ## v0.7.0
 
 ### Implements

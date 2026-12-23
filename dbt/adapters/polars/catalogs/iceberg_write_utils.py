@@ -195,11 +195,13 @@ def delete_rows_where(
     columns: list[str],
     is_deleted: Callable[[pl.DataFrame], pl.Series],
     counter: itertools.count,
+    return_all_columns: bool = False,
 ) -> pl.DataFrame:
     """Copy-on-write delete staged on `snapshot_writer`. For every data file that
     `prune_filter` keeps, `is_deleted` gets the file's `columns` and marks the rows
     to delete; a file with such rows is rewritten without them. Returns the deleted
-    rows."""
+    rows: only their `columns`, unless `return_all_columns`, as they stay in memory
+    until every file is rewritten."""
     from pyiceberg.expressions import AlwaysTrue
     from pyiceberg.io.pyarrow import (
         ArrowScan,
@@ -219,14 +221,17 @@ def delete_rows_where(
             ).to_table(tasks=[task])
         )
 
-    deleted_rows = [pl.DataFrame(schema_to_pyarrow(schema).empty_table())]
+    returned = schema.column_names if return_all_columns else columns
+    empty = pl.DataFrame(schema_to_pyarrow(schema).empty_table())
+    deleted_rows = [empty.select(returned)]
     for task in tbl.scan(row_filter=prune_filter).plan_files():
         deleted = is_deleted(read_file(task, schema.select(*columns)))
         if not deleted.any():
             continue
         all_rows = read_file(task, schema)
         kept_rows = all_rows.filter(~deleted)
-        deleted_rows.append(all_rows.filter(deleted))
+        deleted_rows.append(all_rows.select(returned).filter(deleted))
+        del all_rows  # not needed while the new file is written
         snapshot_writer.delete_data_file(task.file)
         if not kept_rows.is_empty():
             for data_file in _dataframe_to_data_files(
@@ -248,10 +253,11 @@ def delete_rows_by_keys(
     keys: list[str],
     key_rows: pl.DataFrame,
     counter: itertools.count,
+    return_all_columns: bool = False,
 ) -> pl.DataFrame:
     """Copy-on-write delete of the rows whose `keys` match a row of `key_rows`,
     staged on `snapshot_writer`. Matching is a Polars join, so a NULL key never
-    matches. Returns the deleted rows."""
+    matches. Returns the deleted rows, see `delete_rows_where`."""
     probe = key_rows.select(keys).unique()
 
     def is_deleted(file_keys: pl.DataFrame) -> pl.Series:
@@ -275,6 +281,7 @@ def delete_rows_by_keys(
         keys,
         is_deleted,
         counter,
+        return_all_columns,
     )
 
 
