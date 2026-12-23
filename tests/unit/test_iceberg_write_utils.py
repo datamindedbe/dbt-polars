@@ -1,3 +1,4 @@
+import itertools
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     _replace_in_single_snapshot,
     _sync_partition_spec,
     _sync_schema,
+    delete_rows_by_keys,
     key_prune_filter,
     overwrite_keys_and_append,
     overwrite_window_and_append,
@@ -291,6 +293,33 @@ def test_composite_key_deletes_exact_tuples_not_cartesian_product(composite_tabl
             composite_table, txn, composite_table.io, ["k1", "k2"], keys, keys.clear()
         )
 
+    assert remaining_vals(composite_table) == ["1b", "2a", "null_a"]
+
+
+@pytest.mark.parametrize("return_all_columns", [False, True])
+def test_deleted_rows_hold_only_the_keys_unless_asked(
+    composite_table, return_all_columns
+):
+    # Deleted rows stay in memory until every file is rewritten
+    keys = pl.DataFrame({"k1": [1, 2], "k2": ["a", "b"]})
+    with composite_table.transaction() as txn:
+        with txn.update_snapshot().overwrite() as snapshot_writer:
+            deleted = delete_rows_by_keys(
+                composite_table,
+                txn,
+                snapshot_writer,
+                composite_table.io,
+                ["k2", "k1"],
+                keys,
+                itertools.count(0),
+                return_all_columns=return_all_columns,
+            )
+
+    if return_all_columns:
+        assert deleted.sort("k1").rows() == [(1, "a", "1a"), (2, "b", "2b")]
+    else:
+        assert deleted.columns == ["k2", "k1"]
+        assert deleted.sort("k1").rows() == [("a", 1), ("b", 2)]
     assert remaining_vals(composite_table) == ["1b", "2a", "null_a"]
 
 
