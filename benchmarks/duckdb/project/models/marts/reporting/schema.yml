@@ -1,0 +1,10 @@
+models:
+  - name: rpt_monthly_revenue_by_region
+    columns:
+      - name: revenue_share
+        data_tests: [not_null]
+
+  - name: rpt_yearly_kpis
+    columns:
+      - name: year
+        data_tests: [unique, not_null]

@@ -1,0 +1,4 @@
+data/
+project/.user.yml
+project/target_*/
+project/logs_*/

@@ -72,6 +72,8 @@ If you know dbt, you already know how to use dbt-polars. Introduce dbt-polars to
 
 dbt-polars builds on the full power of the Polars engine. Models run lazily, so Polars optimizes the whole query before running it. Execution and writes are streamed in batches to keep memory use low.
 
+See the [comparison with dbt-duckdb](https://datamindedbe.github.io/dbt-polars/guides/duckdb-comparison) for a reproducible benchmark and the differences in features between both adapters.
+
 ## Get started
 
 Install dbt-polars and create a new project:

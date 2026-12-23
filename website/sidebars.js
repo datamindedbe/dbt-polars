@@ -59,7 +59,12 @@ const sidebars = {
       label: 'Advanced topics',
       collapsible: false,
       className: 'sidebar-section',
-      items: ['guides/performance', 'guides/combining-catalogs', 'guides/custom-catalog'],
+      items: [
+        'guides/performance',
+        'guides/duckdb-comparison',
+        'guides/combining-catalogs',
+        'guides/custom-catalog',
+      ],
     },
     {
       type: 'category',

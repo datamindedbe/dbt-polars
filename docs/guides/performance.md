@@ -207,6 +207,32 @@ def model(dbt, session) -> pl.LazyFrame:
 
 Keep a table for results that you query outside dbt, or that many models reuse.
 
+### Filter incremental models on a value, not a subquery
+
+The usual filter of an incremental model compares with a subquery on the existing table:
+
+```sql
+select * from {{ ref('int_line_items') }}
+{% if is_incremental() %}
+where order_date > (select max(order_date) from {{ this }})
+{% endif %}
+```
+
+Polars SQL doesn't push such a filter down to the sources: it computes all rows of `int_line_items`, and only then keeps the new ones. On a large model, this takes as long and as much memory as a full refresh. Look the value up first with `run_query`, and compare with a literal instead. Polars then pushes the filter down to the source scans, so it only reads and joins the new rows:
+
+```sql
+{% if is_incremental() %}
+    {%- set max_order_date = run_query(
+        'select max(order_date) as max_order_date from ' ~ this
+    ).columns[0].values()[0] -%}
+{% endif %}
+
+select * from {{ ref('int_line_items') }}
+{% if is_incremental() %}
+where order_date > cast('{{ max_order_date }}' as date)
+{% endif %}
+```
+
 ## Running models in parallel
 
 In dbt, the [threads](https://docs.getdbt.com/docs/running-a-dbt-project/using-threads) parameter lets you run several models at the same time. Most dbt adapters send each model to a warehouse, so more threads make a run faster. In dbt-polars, models all run on the same node, where Polars can already use multiple CPU cores for a single model. More threads then often don't make the computation faster, but do increase memory use.
@@ -276,6 +302,18 @@ DeltaTable("path/to/table").alter.set_table_properties({"delta.dataSkippingNumIn
 
 Skipping files works best when the keys of new rows don't overlap with older files, for example an increasing id or a date. [incremental_predicates](../model-configuration.md#incremental_predicates) can limit the files to read further, for example to recent dates.
 
+When the keys of the new rows are spread over the whole table, delta-rs reads and joins the entire table, which can take more memory than the table's size on disk. If a column that doesn't change for a key, such as the date of an order, is in the new rows, add it to the merge condition. delta-rs then only reads the rows of the table within the range of that column in the new rows:
+
+```sql
+{{ config(
+    materialized="incremental",
+    unique_key=["order_key", "line_number"],
+    incremental_predicates=["DBT_INTERNAL_DEST.order_date = DBT_INTERNAL_SOURCE.order_date"],
+) }}
+```
+
+In the [benchmark against dbt-duckdb](duckdb-comparison.md), this brought the merge of 330k new rows into a table of 24M rows down from more than 7 GB of memory to under 0.5 GB.
+
 ### Spill to disk
 
 Without a limit, delta-rs' merge keeps everything in memory. Set `max_spill_size`, in bytes, to make it spill to disk beyond that size:
@@ -307,4 +345,5 @@ With `streamed_exec=True`, delta-rs reads the new rows only once and skips fewer
 ## Read more
 
 * [Python models](python-models.md): LazyFrames and ephemeral Python models.
+* [Comparison with dbt-duckdb](duckdb-comparison.md): a benchmark of dbt-polars and dbt-duckdb on the same project.
 * [Lazy API](https://docs.pola.rs/user-guide/concepts/lazy-api/): how lazy queries work in Polars.
