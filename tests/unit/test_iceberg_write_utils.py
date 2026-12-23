@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import polars as pl
 import pytest
+from dbt_common.exceptions import DbtRuntimeError
 
 from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     _append_in_single_snapshot,
@@ -11,6 +12,7 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     _replace_in_single_snapshot,
     _sync_partition_spec,
     _sync_schema,
+    batch_bytes_of,
     key_prune_filter,
     overwrite_keys_and_append,
     overwrite_window_and_append,
@@ -94,6 +96,37 @@ def test_lazyframe_default_mode_streams_in_batches():
     batches = list(_iter_arrow_batches(lf, config))
     assert len(batches) > 1
     assert sum(b.num_rows for b in batches) == 10
+
+
+@pytest.mark.parametrize("batch_size", [None, "1MB"])
+def test_lazyframe_streams_in_batches_of_a_size(batch_size, tmp_path):
+    # An in-memory frame streams as one chunk, a scanned file in many
+    pl.DataFrame({"x": range(2_000_000)}).write_parquet(tmp_path / "x.parquet")
+    lf = pl.scan_parquet(tmp_path / "x.parquet")
+    config = {"write_options": {"batch_size": batch_size}} if batch_size else {}
+
+    batches = list(_iter_arrow_batches(lf, config))
+
+    assert sum(b.num_rows for b in batches) == 2_000_000
+    if batch_size is None:
+        assert len(batches) == 1  # 16 MB is below the default of 256 MiB
+    else:
+        assert len(batches) > 1
+        assert all(b.nbytes < 3 * 10**6 for b in batches)
+
+
+@pytest.mark.parametrize(
+    "batch_size, expected",
+    [("256MiB", 256 * 2**20), ("1 GB", 10**9), ("64kib", 64 * 2**10), ("10B", 10)],
+)
+def test_batch_bytes_of(batch_size, expected):
+    assert batch_bytes_of(batch_size) == expected
+
+
+@pytest.mark.parametrize("batch_size", ["256", "256XB", "MiB", 1.5])
+def test_batch_bytes_of_rejects_other_values(batch_size):
+    with pytest.raises(DbtRuntimeError, match="isn't a number of rows or a size"):
+        batch_bytes_of(batch_size)
 
 
 def test_lazyframe_eager_mode_yields_one_batch():

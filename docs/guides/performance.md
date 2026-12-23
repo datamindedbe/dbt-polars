@@ -242,13 +242,15 @@ Keep `compute_threads: 1`, but increase `threads` on catalogs where metadata ope
 
 ## Writing Iceberg tables in batches
 
-dbt-polars writes Iceberg tables in batches of rows. Polars computes one batch at a time, and dbt-polars writes it as data files, so only one batch is in memory at a time. Set the size of a batch, in rows, with `batch_size` in the `write_options` of a model:
+dbt-polars writes Iceberg tables in batches. Polars computes one batch at a time, and dbt-polars writes it as data files, so only one batch is in memory at a time. A batch holds 256 MiB of data by default. Set another size with `batch_size` in the `write_options` of a model:
 
 ```sql
-{{ config(materialized="table", write_options={"batch_size": 1000000}) }}
+{{ config(materialized="table", write_options={"batch_size": "1GiB"}) }}
 ```
 
-The default is 50,000,000 rows. A smaller batch size lowers the memory use of a model, but writes more and smaller data files. Batches only apply to lazy results. A Python model that returns a DataFrame already holds all its data in memory.
+The size takes a unit: B, KB, MB, GB, KiB, MiB or GiB. A number without a unit is a number of rows. A smaller batch lowers the memory use of a model, but writes more and smaller data files.
+
+Batches only apply to lazy results. A Python model that returns a DataFrame already holds all its data in memory.
 
 ## Merging into Delta tables
 

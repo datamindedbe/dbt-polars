@@ -22,25 +22,70 @@ if TYPE_CHECKING:
     from pyiceberg.table.update.snapshot import _SnapshotProducer
     from pyiceberg.transforms import Transform
 
-_DEFAULT_BATCH_SIZE = 50_000_000
+# Below pyiceberg's file target of 512 MiB, so a batch becomes about one file
+DEFAULT_BATCH_BYTES = 256 * 2**20
+
+BYTE_UNITS = {
+    "B": 1,
+    "KB": 10**3,
+    "MB": 10**6,
+    "GB": 10**9,
+    "KIB": 2**10,
+    "MIB": 2**20,
+    "GIB": 2**30,
+}
+
+
+def batch_bytes_of(batch_size: object) -> int:
+    """The number of bytes in a `batch_size` such as '256MiB'."""
+    match = (
+        re.fullmatch(r"\s*(\d+)\s*([A-Za-z]+)\s*", batch_size)
+        if isinstance(batch_size, str)
+        else None
+    )
+    if match is None or match[2].upper() not in BYTE_UNITS:
+        raise DbtRuntimeError(
+            f"Invalid batch_size {batch_size!r}: it isn't a number of rows or a "
+            "size with a unit such as '256MiB'."
+        )
+    return int(match[1]) * BYTE_UNITS[match[2].upper()]
+
+
+def batches_of_size(data: pl.LazyFrame, batch_bytes: int) -> Iterator[pa.Table]:
+    """Collect the streaming engine's chunks until they hold `batch_bytes`."""
+    chunks: list[pl.DataFrame] = []
+    collected_bytes = 0
+    for chunk in data.collect_batches(engine="streaming", maintain_order=False):
+        chunks.append(chunk)
+        collected_bytes += int(chunk.estimated_size())
+        if collected_bytes >= batch_bytes:
+            yield pl.concat(chunks, rechunk=False).to_arrow()
+            chunks, collected_bytes = [], 0
+    if chunks:
+        yield pl.concat(chunks, rechunk=False).to_arrow()
 
 
 def _iter_arrow_batches(
     data: pl.DataFrame | pl.LazyFrame, model_config: dict
 ) -> Iterator[pa.Table]:
-    if isinstance(data, pl.LazyFrame):
-        if model_config.get("write_mode", "lazy") == "lazy":
-            batch_size = model_config.get("write_options", {}).get(
-                "batch_size", _DEFAULT_BATCH_SIZE
-            )
+    if isinstance(data, pl.DataFrame):
+        yield data.to_arrow()
+    elif model_config.get("write_mode", "lazy") != "lazy":
+        yield data.collect().to_arrow()
+    else:
+        batch_size = model_config.get("write_options", {}).get("batch_size")
+        if isinstance(batch_size, int):
             for batch in data.collect_batches(
                 chunk_size=batch_size, engine="streaming", maintain_order=False
             ):
                 yield batch.to_arrow()
         else:
-            yield data.collect().to_arrow()
-    else:
-        yield data.to_arrow()
+            yield from batches_of_size(
+                data,
+                DEFAULT_BATCH_BYTES
+                if batch_size is None
+                else batch_bytes_of(batch_size),
+            )
 
 
 def _delete_current_data_files(
@@ -158,13 +203,16 @@ def key_prune_filter(keys: list[str], key_rows: pl.DataFrame):
         AlwaysFalse,
         AlwaysTrue,
         And,
+        BooleanExpression,
         GreaterThanOrEqual,
         In,
         LessThanOrEqual,
+        Reference,
     )
+    from pyiceberg.expressions.literals import literal
     from pyiceberg.expressions.visitors import IN_PREDICATE_LIMIT
 
-    filters = []
+    filters: list[BooleanExpression] = []
     for key in keys:
         column = key_rows[key].drop_nulls()
         if column.is_empty():
@@ -178,8 +226,8 @@ def key_prune_filter(keys: list[str], key_rows: pl.DataFrame):
         elif isinstance(column.dtype, RANGE_PRUNABLE_DTYPES):
             # filter range
             filters += [
-                GreaterThanOrEqual(key, values.min()),  # type: ignore[arg-type]
-                LessThanOrEqual(key, values.max()),  # type: ignore[arg-type]
+                GreaterThanOrEqual(term=Reference(key), value=literal(values.min())),
+                LessThanOrEqual(term=Reference(key), value=literal(values.max())),
             ]
     if not filters:
         return AlwaysTrue()
@@ -299,7 +347,14 @@ def raise_on_ambiguous_merge(
 def window_prune_filter(field_type: Any, event_time: str, start, end):
     """File-pruning predicate for `[start, end)` on a date or timestamp field; a
     superset of the rows in the window."""
-    from pyiceberg.expressions import AlwaysTrue, And, GreaterThanOrEqual, LessThan
+    from pyiceberg.expressions import (
+        AlwaysTrue,
+        And,
+        GreaterThanOrEqual,
+        LessThan,
+        Reference,
+    )
+    from pyiceberg.expressions.literals import literal
     from pyiceberg.types import DateType, TimestampType, TimestamptzType
 
     if isinstance(field_type, DateType):
@@ -312,7 +367,10 @@ def window_prune_filter(field_type: Any, event_time: str, start, end):
         )
     else:
         return AlwaysTrue()
-    return And(GreaterThanOrEqual(event_time, low), LessThan(event_time, high))
+    return And(
+        GreaterThanOrEqual(term=Reference(event_time), value=literal(low)),
+        LessThan(term=Reference(event_time), value=literal(high)),
+    )
 
 
 def overwrite_window_and_append(
@@ -455,6 +513,7 @@ def partition_field_of(
         parse_transform,
     )
 
+    transform: Transform | None
     if isinstance(entry, str):
         if entry not in columns and TRANSFORM_LIKE_ENTRY.fullmatch(entry):
             raise DbtRuntimeError(
