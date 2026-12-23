@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- [Iceberg Catalog] Models with a `time` column can be written to Iceberg tables. Iceberg stores times in microseconds, so anything more precise is cut off (#119).
+
 ## v0.7.0
 
 ### Implements

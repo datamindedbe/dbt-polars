@@ -27,12 +27,14 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     partition_field_of,
     raise_on_ambiguous_merge,
     snapshot_files,
+    with_microsecond_times,
 )
 from dbt.adapters.polars.compute_slots import compute_slots, releases_compute_slot
 from dbt.adapters.polars.relation import PolarsRelation
 from dbt.adapters.polars.utils import polars_version, resolve_relative_path
 
 if TYPE_CHECKING:
+    import pyarrow as pa
     from pyiceberg.table import Table
 
 logger = AdapterLogger("polars")
@@ -79,6 +81,14 @@ def _cast_unsigned_to_signed(
         if type(dtype) in _UNSIGNED_TO_SIGNED
     ]
     return data.with_columns(casts) if casts else data
+
+
+def _arrow_schema(data: pl.DataFrame | pl.LazyFrame) -> pa.Schema:
+    return with_microsecond_times(
+        data.collect_schema().to_arrow()
+        if isinstance(data, pl.LazyFrame)
+        else data.to_arrow().schema
+    )
 
 
 # Maps pyiceberg FileIO property names to Polars/object_store storage option keys.
@@ -427,11 +437,7 @@ class IcebergCatalog(BaseCatalog):
             f"Writing table {relation.catalog}/{relation.schema}/{relation.identifier}"
         )
         data = _cast_unsigned_to_signed(data)
-        arrow_schema = (
-            data.collect_schema().to_arrow()
-            if isinstance(data, pl.LazyFrame)
-            else data.to_arrow().schema
-        )
+        arrow_schema = _arrow_schema(data)
         for entry in partition_by:
             partition_field_of(entry, arrow_schema.names)
 
@@ -628,13 +634,8 @@ class IcebergCatalog(BaseCatalog):
         def append(tbl: Table) -> None:
             with tbl.transaction() as transaction:
                 if allow_schema_evolution:
-                    arrow_schema = (
-                        data.collect_schema().to_arrow()
-                        if isinstance(data, pl.LazyFrame)
-                        else data.to_arrow().schema
-                    )
                     with transaction.update_schema() as update:
-                        update.union_by_name(arrow_schema)
+                        update.union_by_name(_arrow_schema(data))
                 _append_in_single_snapshot(transaction, tbl.io, data, model_config)
 
         self._commit(self._id(relation), append, data)
@@ -668,7 +669,7 @@ class IcebergCatalog(BaseCatalog):
 
             def evolve_schema(tbl: Table) -> None:
                 with tbl.update_schema() as update:
-                    update.union_by_name(df.to_arrow().schema)
+                    update.union_by_name(_arrow_schema(df))
 
             self._commit_metadata(identifier, evolve_schema)
         if df.is_empty():
@@ -762,7 +763,7 @@ class IcebergCatalog(BaseCatalog):
             with tbl.transaction() as transaction:
                 if allow_schema_evolution:
                     with transaction.update_schema() as update:
-                        update.union_by_name(df.to_arrow().schema)
+                        update.union_by_name(_arrow_schema(df))
                 overwrite_keys_and_append(tbl, transaction, tbl.io, keys, df, df)
 
         self._commit(self._id(relation), delete_insert)
@@ -785,7 +786,7 @@ class IcebergCatalog(BaseCatalog):
             with tbl.transaction() as transaction:
                 if allow_schema_evolution:
                     with transaction.update_schema() as update:
-                        update.union_by_name(data.collect_schema().to_arrow())
+                        update.union_by_name(_arrow_schema(data))
                 overwrite_window_and_append(
                     tbl,
                     transaction,
