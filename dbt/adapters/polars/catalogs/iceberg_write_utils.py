@@ -14,9 +14,10 @@ from dbt.adapters.polars.utils import first_day_from, in_time_range
 if TYPE_CHECKING:
     import pyarrow as pa
     from pyiceberg.io import FileIO
+    from pyiceberg.manifest import DataFile
     from pyiceberg.partitioning import PartitionField
     from pyiceberg.schema import Schema
-    from pyiceberg.table import Table, Transaction
+    from pyiceberg.table import FileScanTask, Table, Transaction
     from pyiceberg.table.metadata import TableMetadata
     from pyiceberg.table.snapshots import Snapshot
     from pyiceberg.table.update.snapshot import _SnapshotProducer
@@ -186,6 +187,95 @@ def key_prune_filter(keys: list[str], key_rows: pl.DataFrame):
     return filters[0] if len(filters) == 1 else And(*filters)
 
 
+def rewrite_data_file(
+    metadata: TableMetadata,
+    io: FileIO,
+    old_file: DataFile,
+    rows: Iterator[pl.DataFrame],
+    write_uuid: Any,
+    counter: itertools.count,
+) -> Iterator[DataFile]:
+    """Write `rows`, the rows of `old_file` to keep, as they are read, so that neither
+    file is in memory as a whole. The new file is not committed."""
+    import pyarrow.parquet as pq
+    from pyiceberg.io.pyarrow import (
+        _dataframe_to_data_files,
+        compute_statistics_plan,
+        data_file_statistics_from_parquet_metadata,
+        parquet_path_to_id_mapping,
+        schema_to_pyarrow,
+    )
+    from pyiceberg.manifest import DataFile, DataFileContent, FileFormat
+    from pyiceberg.partitioning import PartitionKey
+    from pyiceberg.table import TableProperties
+    from pyiceberg.table.locations import load_location_provider
+
+    from polars.io.plugins import register_io_source
+
+    if old_file.spec_id != metadata.default_spec_id:
+        # The rows can belong to several partitions of the current spec
+        yield from _dataframe_to_data_files(
+            table_metadata=metadata,
+            write_uuid=write_uuid,
+            df=pl.concat(rows).to_arrow(),
+            io=io,
+            counter=counter,
+        )
+        return
+
+    schema = metadata.schema()
+    arrow_schema = schema_to_pyarrow(schema)
+    partition_key = None
+    if not metadata.spec().is_unpartitioned():
+        partition_key = PartitionKey([], metadata.spec(), schema)
+        # PartitionKey computes this from column values, the old file has the result
+        vars(partition_key)["partition"] = old_file.partition
+    path = load_location_provider(
+        metadata.location, metadata.properties
+    ).new_data_location(f"00000-{next(counter)}-{write_uuid}.parquet", partition_key)
+
+    properties = metadata.properties
+    codec: Any = properties.get(
+        TableProperties.PARQUET_COMPRESSION,
+        TableProperties.PARQUET_COMPRESSION_DEFAULT,
+    ).lower()
+    level = properties.get(TableProperties.PARQUET_COMPRESSION_LEVEL)
+    row_group_size = properties.get(TableProperties.PARQUET_ROW_GROUP_LIMIT)
+    source = register_io_source(
+        lambda *_: rows, schema=pl.DataFrame(arrow_schema.empty_table()).schema
+    )
+    stream: Any = io.new_output(path).create(overwrite=True)
+    with stream as output:
+        source.sink_parquet(
+            output,
+            compression=codec,
+            compression_level=int(level) if level else None,
+            row_group_size=int(row_group_size) if row_group_size else None,
+            arrow_schema=arrow_schema,
+            engine="streaming",
+        )
+
+    new_file = io.new_input(path)
+    with new_file.open() as file:
+        footer = pq.read_metadata(file)
+    yield DataFile.from_args(
+        content=DataFileContent.DATA,
+        file_path=path,
+        file_format=FileFormat.PARQUET,
+        partition=old_file.partition,
+        file_size_in_bytes=len(new_file),
+        sort_order_id=None,
+        spec_id=metadata.default_spec_id,
+        equality_ids=None,
+        key_metadata=None,
+        **data_file_statistics_from_parquet_metadata(
+            parquet_metadata=footer,
+            stats_columns=compute_statistics_plan(schema, properties),
+            parquet_column_mapping=parquet_path_to_id_mapping(schema),
+        ).to_serialized_dict(),
+    )
+
+
 def delete_rows_where(
     tbl: Table,
     transaction: Transaction,
@@ -195,48 +285,65 @@ def delete_rows_where(
     columns: list[str],
     is_deleted: Callable[[pl.DataFrame], pl.Series],
     counter: itertools.count,
+    return_all_columns: bool = False,
 ) -> pl.DataFrame:
     """Copy-on-write delete staged on `snapshot_writer`. For every data file that
     `prune_filter` keeps, `is_deleted` gets the file's `columns` and marks the rows
     to delete; a file with such rows is rewritten without them. Returns the deleted
-    rows."""
+    rows: only their `columns`, unless `return_all_columns`, as they stay in memory
+    until every file is rewritten."""
     from pyiceberg.expressions import AlwaysTrue
     from pyiceberg.io.pyarrow import (
         ArrowScan,
-        _dataframe_to_data_files,
+        _read_all_delete_files,
         schema_to_pyarrow,
     )
 
-    schema = transaction.table_metadata.schema()
+    metadata = transaction.table_metadata
+    schema = metadata.schema()
 
-    def read_file(task, projected_schema: Schema) -> pl.DataFrame:
-        return pl.DataFrame(
-            ArrowScan(
-                table_metadata=transaction.table_metadata,
-                io=io,
-                projected_schema=projected_schema,
-                row_filter=AlwaysTrue(),
-            ).to_table(tasks=[task])
+    def arrow_scan(projected_schema: Schema) -> ArrowScan:
+        return ArrowScan(
+            table_metadata=metadata,
+            io=io,
+            projected_schema=projected_schema,
+            row_filter=AlwaysTrue(),
         )
 
-    deleted_rows = [pl.DataFrame(schema_to_pyarrow(schema).empty_table())]
+    returned = schema.column_names if return_all_columns else columns
+    empty = pl.DataFrame(schema_to_pyarrow(schema).empty_table())
+    deleted_rows = [empty.select(returned)]
+
+    def kept_rows(task: FileScanTask, deleted: pl.Series) -> Iterator[pl.DataFrame]:
+        """The rows of the file that stay. The others are added to `deleted_rows`."""
+        start = 0
+        # Not to_record_batches, which reads the whole file before the first batch
+        for batch in arrow_scan(schema)._record_batches_from_scan_tasks_and_deletes(
+            [task], _read_all_delete_files(io, [task])
+        ):
+            # A file can hold strings as a dictionary, which Polars reads as Categorical
+            rows = pl.DataFrame(batch).cast(empty.schema)
+            is_batch_deleted = deleted.slice(start, rows.height)
+            start += rows.height
+            deleted_rows.append(rows.select(returned).filter(is_batch_deleted))
+            yield rows.filter(~is_batch_deleted)
+
     for task in tbl.scan(row_filter=prune_filter).plan_files():
-        deleted = is_deleted(read_file(task, schema.select(*columns)))
+        deleted = is_deleted(
+            pl.DataFrame(arrow_scan(schema.select(*columns)).to_table([task]))
+        )
         if not deleted.any():
             continue
-        all_rows = read_file(task, schema)
-        kept_rows = all_rows.filter(~deleted)
-        deleted_rows.append(all_rows.filter(deleted))
         snapshot_writer.delete_data_file(task.file)
-        if not kept_rows.is_empty():
-            for data_file in _dataframe_to_data_files(
-                table_metadata=transaction.table_metadata,
-                write_uuid=snapshot_writer.commit_uuid,
-                df=kept_rows.to_arrow(),
-                io=io,
-                counter=counter,
-            ):
-                snapshot_writer.append_data_file(data_file)
+        rows = kept_rows(task, deleted)
+        if deleted.all():
+            for _ in rows:  # only to collect the deleted rows
+                pass
+            continue
+        for data_file in rewrite_data_file(
+            metadata, io, task.file, rows, snapshot_writer.commit_uuid, counter
+        ):
+            snapshot_writer.append_data_file(data_file)
     return pl.concat(deleted_rows)
 
 
@@ -248,10 +355,11 @@ def delete_rows_by_keys(
     keys: list[str],
     key_rows: pl.DataFrame,
     counter: itertools.count,
+    return_all_columns: bool = False,
 ) -> pl.DataFrame:
     """Copy-on-write delete of the rows whose `keys` match a row of `key_rows`,
     staged on `snapshot_writer`. Matching is a Polars join, so a NULL key never
-    matches. Returns the deleted rows."""
+    matches. Returns the deleted rows, see `delete_rows_where`."""
     probe = key_rows.select(keys).unique()
 
     def is_deleted(file_keys: pl.DataFrame) -> pl.Series:
@@ -275,6 +383,7 @@ def delete_rows_by_keys(
         keys,
         is_deleted,
         counter,
+        return_all_columns,
     )
 
 
