@@ -390,6 +390,172 @@ def test_large_composite_key_batch_completes(composite_table):
 
 
 # ---------------------------------------------------------------------------
+# Rewriting a data file
+# ---------------------------------------------------------------------------
+
+
+def delete_ids(tbl, ids) -> None:
+    keys = pl.DataFrame({"id": ids}, schema={"id": pl.Int64})
+    no_rows = pl.DataFrame(tbl.schema().as_arrow().empty_table())
+    with tbl.transaction() as txn:
+        overwrite_keys_and_append(tbl, txn, tbl.io, ["id"], keys, no_rows)
+
+
+def test_rewritten_file_keeps_the_other_rows_in_order(iceberg_table):
+    # More rows than pyiceberg reads in one batch
+    ids = range(300_000)
+    iceberg_table.append(
+        pl.DataFrame({"id": ids, "val": [str(i) for i in ids]}).to_arrow()
+    )
+    delete_ids(iceberg_table, ids[::7])
+
+    kept = [i for i in ids if i % 7]
+    result = pl.DataFrame(iceberg_table.scan().to_arrow())
+    assert result["id"].to_list() == kept
+    assert result["val"].to_list() == [str(i) for i in kept]
+    [task] = iceberg_table.scan().plan_files()
+    assert task.file.record_count == len(kept)
+
+
+def test_file_is_not_read_as_a_whole(iceberg_table, monkeypatch):
+    from pyiceberg.io.pyarrow import ArrowScan
+
+    to_table, columns_read = ArrowScan.to_table, []
+
+    def spy(scan, tasks):
+        columns_read.append(scan._projected_schema.column_names)
+        return to_table(scan, tasks)
+
+    iceberg_table.append(pl.DataFrame({"id": [1, 2], "val": ["a", "b"]}).to_arrow())
+    with monkeypatch.context() as patch:
+        patch.setattr(ArrowScan, "to_table", spy)
+        delete_ids(iceberg_table, [1])
+
+    assert columns_read == [["id"]]
+
+
+def test_failed_read_leaves_the_table_unchanged(iceberg_table, monkeypatch):
+    from pyiceberg.io.pyarrow import ArrowScan
+
+    read_batches = ArrowScan._record_batches_from_scan_tasks_and_deletes
+
+    def fail_after_one_batch(scan, *args):
+        batches = read_batches(scan, *args)
+        yield next(batches)
+        if "val" in scan._projected_schema.column_names:
+            raise OSError("connection lost")
+        yield from batches
+
+    ids = range(300_000)
+    iceberg_table.append(pl.DataFrame({"id": ids, "val": ["a"] * 300_000}).to_arrow())
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            ArrowScan,
+            "_record_batches_from_scan_tasks_and_deletes",
+            fail_after_one_batch,
+        )
+        with pytest.raises(Exception, match="connection lost"):
+            delete_ids(iceberg_table, [1])
+
+    assert iceberg_table.refresh().scan().count() == 300_000
+
+
+def test_file_without_rows_left_is_not_rewritten(iceberg_table):
+    iceberg_table.append(pl.DataFrame({"id": [1, 2], "val": ["a", "b"]}).to_arrow())
+    delete_ids(iceberg_table, [1, 2])
+
+    assert list(iceberg_table.scan().plan_files()) == []
+
+
+@pytest.mark.parametrize(
+    "partition_by",
+    [
+        ["val"],
+        [{"column": "id", "transform": "bucket[2]"}],
+        [{"column": "val", "transform": "truncate[1]"}],
+    ],
+)
+def test_rewritten_file_stays_in_its_partition(iceberg_table, partition_by):
+    pytest.importorskip("pyiceberg_core")
+    with iceberg_table.transaction() as txn:
+        _sync_partition_spec(txn, partition_by)
+    # 1 and 5 share a bucket
+    rows = pl.DataFrame({"id": [1, 5, 2], "val": ["a/b c%", "a/b c%", None]})
+    iceberg_table.append(rows.to_arrow())
+
+    def partitions() -> set[tuple[str, str]]:
+        files = [task.file for task in iceberg_table.scan().plan_files()]
+        return {(str(f.partition), f.file_path.rsplit("/", 1)[0]) for f in files}
+
+    before = partitions()
+    delete_ids(iceberg_table, [1])
+
+    assert partitions() == before
+    result = iceberg_table.scan(row_filter="val = 'a/b c%'").to_arrow()
+    assert result["id"].to_pylist() == [5]
+
+
+def test_rewrite_follows_a_changed_partition_spec(iceberg_table):
+    rows = {"id": [1, 2, 3], "val": ["a", "b", "c"]}
+    iceberg_table.append(pl.DataFrame(rows).to_arrow())
+    with iceberg_table.transaction() as txn:
+        _sync_partition_spec(txn, ["val"])
+    delete_ids(iceberg_table, [1])
+
+    files = [task.file for task in iceberg_table.scan().plan_files()]
+    assert sorted(file.partition[0] for file in files) == ["b", "c"]
+    assert remaining_vals(iceberg_table) == ["b", "c"]
+
+
+def test_rewrite_applies_schema_changes(iceberg_table):
+    from pyiceberg.types import LongType
+
+    iceberg_table.append(pl.DataFrame({"id": [1, 2], "val": ["a", "b"]}).to_arrow())
+    with iceberg_table.update_schema() as update:
+        update.rename_column("val", "renamed")
+        update.add_column("added", LongType())
+    delete_ids(iceberg_table, [1])
+
+    result = iceberg_table.scan().to_arrow().to_pylist()
+    assert result == [{"id": 2, "renamed": "b", "added": None}]
+
+
+def test_rewrite_reads_dictionary_columns(iceberg_table, tmp_path):
+    rows = pl.DataFrame({"id": [1, 2, 3], "val": ["a", "b", "a"]})
+    path = str(tmp_path / "dictionary.parquet")
+    rows.cast({"val": pl.Categorical}).write_parquet(path)
+    iceberg_table.add_files([path])
+    delete_ids(iceberg_table, [1])
+
+    assert remaining_vals(iceberg_table) == ["a", "b"]
+
+
+def test_rewrite_follows_the_table_properties(iceberg_table, tmp_path):
+    import pyarrow.parquet as pq
+
+    with iceberg_table.transaction() as txn:
+        txn.set_properties(
+            {
+                "write.parquet.compression-codec": "gzip",
+                "write.parquet.row-group-limit": "1000",
+                "write.data.path": f"file://{tmp_path}/elsewhere",
+            }
+        )
+    ids = range(5000)
+    iceberg_table.append(pl.DataFrame({"id": ids, "val": ["a"] * 5000}).to_arrow())
+    delete_ids(iceberg_table, [0])
+
+    [task] = iceberg_table.scan().plan_files()
+    assert task.file.file_path.startswith(f"file://{tmp_path}/elsewhere/")
+    footer = pq.read_metadata(task.file.file_path.removeprefix("file://"))
+    assert footer.num_row_groups > 1
+    assert footer.row_group(0).column(0).compression == "GZIP"
+    # Later merges skip files with these
+    assert task.file.lower_bounds[1] == (1).to_bytes(8, "little")
+    assert task.file.upper_bounds[1] == (4999).to_bytes(8, "little")
+
+
+# ---------------------------------------------------------------------------
 # overwrite_window_and_append
 # ---------------------------------------------------------------------------
 
