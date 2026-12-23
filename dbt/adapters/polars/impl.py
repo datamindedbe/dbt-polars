@@ -1628,12 +1628,13 @@ class PolarsAdapter(BaseAdapter):
                 f"dbt-polars snapshots do not support hard_deletes='{hard_deletes}'"
             )
 
-        # Read existing snapshot; rename external column names to internal
+        # Scan the existing snapshot; rename external column names to internal
         meta_cols_rev = {v: k for k, v in meta_cols.items()}
-        existing = catalog.get_relation(relation).collect()
+        existing = catalog.get_relation(relation)
         if meta_cols_rev:
+            columns = existing.collect_schema().names()
             existing = existing.rename(
-                {e: i for e, i in meta_cols_rev.items() if e in existing.columns}
+                {e: i for e, i in meta_cols_rev.items() if e in columns}
             )
 
         open_filter = (
@@ -1641,7 +1642,9 @@ class PolarsAdapter(BaseAdapter):
             if valid_to_sentinel is not None
             else pl.col("dbt_valid_to").is_null()
         )
-        existing_open = existing.filter(open_filter)
+        # Only the open rows are compared with the source. The closed rows, which are
+        # the history and keep growing, are never read into memory.
+        existing_open = existing.filter(open_filter).collect()
 
         # Materialise any SQL expression keys as derived columns for joining
         existing_for_join, keys = _resolve_join_keys(existing_open, unique_key)

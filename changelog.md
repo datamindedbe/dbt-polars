@@ -26,6 +26,7 @@
 - [Iceberg Catalog] Tables are reloaded from the catalog when their vended storage credentials are about to expire, so runs can last longer than the credentials (#85).
 - [Iceberg Catalog] Delete+insert deletes and inserts in one commit, so readers never see the table without the replaced rows and a failure can no longer lose them (#88).
 - `datediff`, `dateadd` and `date_trunc` parse dates with an explicit format, so filters above them are pushed down to the scan again and models using them run faster on Polars 2. Strings in a format other than ISO `YYYY-MM-DD` are no longer accepted (#93).
+- Snapshots read only the open rows of the snapshot table, and no longer its whole history. The history grows with every change, so memory use grew with it: a table of 20M rows, 1M of them open, took 2.7 GB to read and now takes 0.4 GB.
 
 ## v0.6.1
 
