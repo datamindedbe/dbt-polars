@@ -165,7 +165,7 @@ jobs:
       - name: ruff format
         run: uv run --exclude-newer false ruff format --check .
 
-  mypy:
+  pyrefly:
     name: "Type Check"
     runs-on: ubuntu-latest
 
@@ -180,5 +180,5 @@ jobs:
       - name: Install dependencies
         run: uv sync --exclude-newer false
 
-      - name: mypy
-        run: uv run --exclude-newer false mypy
+      - name: pyrefly
+        run: uv run --exclude-newer false pyrefly check

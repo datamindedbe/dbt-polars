@@ -539,7 +539,7 @@ class PolarsAdapter(BaseAdapter):
                 continue
             try:
                 source_external_location(
-                    str(relation_config.identifier),
+                    relation_config.identifier,
                     {k: v for k, v in external.to_dict().items() if v is not None},
                 )
                 external_location_sources.append(
@@ -556,7 +556,7 @@ class PolarsAdapter(BaseAdapter):
         for database, schema in used_schemas:
             try:
                 storage_catalog = self.get_storage_catalog(database)
-                schema_relation = self.Relation.create(
+                schema_relation = PolarsRelation.create(
                     database=database, schema=schema, catalog=database
                 )
                 for _relation in storage_catalog.list_relations_without_caching(
@@ -987,7 +987,8 @@ class PolarsAdapter(BaseAdapter):
                 existing_data = existing_data.with_columns(
                     [pl.lit(None).cast(new_schema[col]).alias(col) for col in added]
                 )
-            synced_data = pl.concat([existing_data.select(new_cols), new_data.lazy()])
+            synced_lazy = pl.concat([existing_data.select(new_cols), new_data.lazy()])
+            synced_data: pl.LazyFrame | pl.DataFrame = synced_lazy
             # A file format is overwritten in place, so it can't be read while written
             if relation.file_format not in (None, "delta"):
                 logger.warning(
@@ -995,7 +996,7 @@ class PolarsAdapter(BaseAdapter):
                     f"file_format='{relation.file_format}' reads the whole table "
                     "into memory. Use file_format='delta' to avoid this."
                 )
-                synced_data = synced_data.collect()
+                synced_data = synced_lazy.collect()
             catalog.write_relation(relation, synced_data, partition_by, model_config)
             return None, False
 

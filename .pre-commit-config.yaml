@@ -22,9 +22,9 @@ repos:
     language: system
     pass_filenames: false
     always_run: true
-  - id: mypy
-    name: mypy
-    entry: .venv/bin/mypy
+  - id: pyrefly
+    name: pyrefly
+    entry: .venv/bin/pyrefly check
     language: system
     pass_filenames: false
     files: ^(dbt|catalogs)/

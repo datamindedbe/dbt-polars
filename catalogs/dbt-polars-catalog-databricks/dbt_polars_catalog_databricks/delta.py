@@ -1,6 +1,6 @@
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 import polars as pl
@@ -333,7 +333,7 @@ class DatabricksDeltaCatalog(StorageCatalog):
     @contextmanager
     def write_operation(
         self, relation: PolarsRelation, operation: WriteOperation
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         if operation != WriteOperation.OVERWRITE:
             yield
             return

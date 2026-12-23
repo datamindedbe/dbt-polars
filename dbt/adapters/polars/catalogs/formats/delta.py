@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from dbt_common.exceptions import DbtRuntimeError
 from deltalake import DeltaTable
@@ -213,7 +213,7 @@ class DeltaFormat:
         model_config: dict | None = None,
     ) -> None:
         dt = DeltaTable(str(path), storage_options=storage_options)
-        merge_options = {
+        merge_options: dict[str, Any] = {
             "source_alias": "DBT_INTERNAL_SOURCE",
             "target_alias": "DBT_INTERNAL_DEST",
             "merge_schema": allow_schema_evolution,

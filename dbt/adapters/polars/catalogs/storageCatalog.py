@@ -1,6 +1,6 @@
 import posixpath
 from abc import abstractmethod
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from enum import Enum
@@ -90,7 +90,7 @@ class StorageCatalog(BaseCatalog):
     @contextmanager
     def write_operation(
         self, relation: PolarsRelation, operation: WriteOperation
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Wraps every write. Code before `yield` runs before the write, code
         after it only once the write succeeded."""
         yield
