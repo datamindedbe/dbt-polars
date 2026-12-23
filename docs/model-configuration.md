@@ -104,7 +104,7 @@ Options passed to the function that writes the table. For Delta tables, these ar
 {{ config(file_format="parquet", write_options={"compression": "zstd"}) }}
 ```
 
-For Iceberg tables, write_options sets the `batch_size`, see [Writing Iceberg tables in batches](guides/performance.md#writing-iceberg-tables-in-batches).
+For Iceberg tables, write_options sets the `batch_size`, see [Writing Iceberg tables in batches](guides/performance.md#writing-iceberg-tables-in-batches), or `native_sink`, see [Writing with Polars' native sink](guides/performance.md#writing-with-polars-native-sink).
 
 For the merge and delete+insert incremental strategies on Delta tables, write_options also takes the parameters of delta-rs' [DeltaTable.merge](https://delta-io.github.io/delta-rs/latest/api/delta_table/#deltalake.DeltaTable.merge), such as `max_spill_size` and `streamed_exec`. See [Merging into Delta tables](guides/performance.md#merging-into-delta-tables).
 

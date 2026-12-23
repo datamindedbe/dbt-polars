@@ -14,6 +14,7 @@ from dbt.adapters.polars.utils import first_day_from, in_time_range
 if TYPE_CHECKING:
     import pyarrow as pa
     from pyiceberg.io import FileIO
+    from pyiceberg.manifest import DataFile
     from pyiceberg.partitioning import PartitionField
     from pyiceberg.schema import Schema
     from pyiceberg.table import Table, Transaction
@@ -60,6 +61,100 @@ def _delete_current_data_files(
             snapshot_writer.delete_data_file(entry.data_file)
 
 
+def uses_native_sink(
+    transaction: Transaction, data: pl.DataFrame | pl.LazyFrame, model_config: dict
+) -> bool:
+    return (
+        model_config.get("write_options", {}).get("native_sink", False)
+        and isinstance(data, pl.LazyFrame)
+        and model_config.get("write_mode", "lazy") == "lazy"
+        and transaction.table_metadata.spec().is_unpartitioned()
+    )
+
+
+def native_sink_data_files(
+    transaction: Transaction,
+    io: FileIO,
+    data: pl.LazyFrame,
+    write_uuid: Any,
+    counter: itertools.count,
+) -> Iterator[DataFile]:
+    """Write `data` to an unpartitioned table with Polars' Parquet sink, which streams
+    it to storage instead of collecting batches. The files are not committed."""
+    from pyiceberg.io.pyarrow import (
+        _check_pyarrow_schema_compatible,
+        parquet_file_to_data_file,
+        schema_to_pyarrow,
+    )
+    from pyiceberg.table import TableProperties
+    from pyiceberg.table.locations import load_location_provider
+
+    from dbt.adapters.polars.catalogs.icebergCatalog import _storage_options
+
+    metadata = transaction.table_metadata
+    properties = metadata.properties
+    arrow_schema = schema_to_pyarrow(metadata.schema())
+    data_schema = data.collect_schema()
+    _check_pyarrow_schema_compatible(
+        metadata.schema(),
+        data_schema.to_arrow(),
+        format_version=metadata.format_version,
+    )
+    # Unlike pyiceberg, the sink doesn't add missing columns or promote types
+    table_schema = pl.DataFrame(arrow_schema.empty_table()).schema
+    data = data.select(
+        pl.col(name).cast(dtype)
+        if name in data_schema
+        else pl.lit(None, dtype).alias(name)
+        for name, dtype in table_schema.items()
+    )
+
+    locations = load_location_provider(metadata.location, properties)
+
+    def next_path(_: pl.io.FileProviderArgs) -> str:
+        # Called from several threads: the counter keeps the names unique
+        return locations.new_data_location(
+            f"00000-{next(counter)}-{write_uuid}.parquet"
+        )
+
+    codec: Any = properties.get(
+        TableProperties.PARQUET_COMPRESSION,
+        TableProperties.PARQUET_COMPRESSION_DEFAULT,
+    ).lower()
+    level = properties.get(TableProperties.PARQUET_COMPRESSION_LEVEL)
+    row_group_size = properties.get(TableProperties.PARQUET_ROW_GROUP_LIMIT)
+    target_file_size = int(
+        properties.get(
+            TableProperties.WRITE_TARGET_FILE_SIZE_BYTES,
+            TableProperties.WRITE_TARGET_FILE_SIZE_BYTES_DEFAULT,
+        )
+    )
+    written: list[Any] = []
+    data.sink_parquet(
+        pl.io.PartitionBy(
+            locations.data_path,
+            file_path_provider=next_path,
+            # Measured in memory. Polars' own Iceberg sink also assumes that Parquet
+            # is 4 times smaller.
+            approximate_bytes_per_file=4 * target_file_size,
+        ),
+        compression=codec,
+        compression_level=int(level) if level else None,
+        row_group_size=int(row_group_size) if row_group_size else None,
+        arrow_schema=arrow_schema,
+        maintain_order=False,
+        mkdir=True,
+        storage_options=_storage_options(transaction._table),
+        engine="streaming",
+        sinked_paths_callback=lambda sinked: written.extend(sinked.paths),
+    )
+    for file in written:
+        if file.num_rows == 0:
+            io.delete(file.path)
+        else:
+            yield parquet_file_to_data_file(io, metadata, file.path)
+
+
 def _write_data_files(
     snapshot_writer: _SnapshotProducer[Any],
     transaction: Transaction,
@@ -71,6 +166,12 @@ def _write_data_files(
     from pyiceberg.io.pyarrow import _dataframe_to_data_files
 
     counter = counter or itertools.count(0)
+    if uses_native_sink(transaction, data, model_config):
+        for data_file in native_sink_data_files(
+            transaction, io, data.lazy(), snapshot_writer.commit_uuid, counter
+        ):
+            snapshot_writer.append_data_file(data_file)
+        return
     for batch in _iter_arrow_batches(data, model_config):
         if batch.shape[0] == 0:
             continue

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Implements
+
+- [Iceberg Catalog] `write_options={"native_sink": true}` writes unpartitioned tables with Polars' streaming Parquet sink instead of in batches, which uses less memory and is usually faster (#113).
+
 ## v0.7.0
 
 ### Implements
