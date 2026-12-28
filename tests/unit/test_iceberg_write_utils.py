@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
 from dbt.adapters.polars.catalogs import iceberg_write_utils
 from dbt.adapters.polars.catalogs.iceberg_write_utils import (
@@ -195,7 +196,7 @@ def test_replace_on_empty_table_writes_rows(iceberg_table):
 # native_sink
 # ---------------------------------------------------------------------------
 
-NATIVE_SINK = {"write_options": {"native_sink": True}}
+BATCHES = {"write_options": {"batch_size": 1000}}
 
 
 @pytest.fixture
@@ -208,7 +209,7 @@ def no_batches(monkeypatch):
 
 def append_with_native_sink(tbl, data: pl.LazyFrame) -> None:
     with tbl.transaction() as txn:
-        _append_in_single_snapshot(txn, tbl.io, data, NATIVE_SINK)
+        _append_in_single_snapshot(txn, tbl.io, data, {})
 
 
 def rows_of(tbl) -> list[tuple]:
@@ -222,7 +223,7 @@ def test_native_sink_appends_and_replaces_in_one_snapshot(iceberg_table, no_batc
 
     with iceberg_table.transaction() as txn:
         _replace_in_single_snapshot(
-            txn, iceberg_table.io, pl.LazyFrame({"id": [3], "val": ["c"]}), NATIVE_SINK
+            txn, iceberg_table.io, pl.LazyFrame({"id": [3], "val": ["c"]}), {}
         )
     assert rows_of(iceberg_table) == [(3, "c")]
     assert len(iceberg_table.snapshots()) == 3
@@ -279,12 +280,57 @@ def test_native_sink_follows_the_table_properties(iceberg_table, tmp_path, no_ba
     assert footer.row_group(0).column(0).compression == "SNAPPY"
 
 
+def test_a_batch_size_writes_in_batches(iceberg_table):
+    data = pl.LazyFrame({"id": [1], "val": ["a"]})
+    with iceberg_table.transaction() as txn:
+        assert uses_native_sink(txn, data, {})
+        assert not uses_native_sink(txn, data, BATCHES)
+        _append_in_single_snapshot(txn, iceberg_table.io, data, BATCHES)
+
+    assert rows_of(iceberg_table) == [(1, "a")]
+
+
+def test_native_sink_writes_the_same_as_the_batches(iceberg_table, monkeypatch):
+    monkeypatch.setenv("PYICEBERG_DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE", "true")
+    moment = datetime(2024, 1, 1, 12, 30, 15, 123456)
+    data = pl.DataFrame(
+        {
+            "id": pl.Series([1, 2], dtype=pl.Int8),
+            "float": pl.Series([1.5, float("nan")], dtype=pl.Float32),
+            "bool": [True, None],
+            "decimal": pl.Series(["1.25", None]).cast(pl.Decimal(10, 2)),
+            "date": [moment.date(), None],
+            "ms": pl.Series([moment, None], dtype=pl.Datetime("ms")),
+            "ns": pl.Series([moment, None], dtype=pl.Datetime("ns")),
+            "utc": pl.Series([moment, None], dtype=pl.Datetime("us", "UTC")),
+            "binary": [b"a", None],
+            "category": pl.Series(["a", None], dtype=pl.Categorical),
+            "enum": pl.Series(["b", None], dtype=pl.Enum(["b", "a"])),
+            "array": pl.Series([[1, 2], None], dtype=pl.Array(pl.Int64, 2)),
+            "nested": [[{"a": 1, "b": ["x", None]}], []],
+        }
+    )
+    with iceberg_table.transaction() as txn:
+        _sync_schema(txn, iceberg_table.schema(), data.to_arrow().schema)
+
+    written = []
+    for model_config in ({}, BATCHES):
+        with iceberg_table.transaction() as txn:
+            _replace_in_single_snapshot(
+                txn, iceberg_table.io, data.lazy(), model_config
+            )
+        written.append(pl.scan_iceberg(iceberg_table).sort("id").collect())
+
+    assert_frame_equal(*written)
+    assert written[0]["nested"].to_list() == data["nested"].to_list()
+
+
 def test_native_sink_leaves_partitioned_tables_to_the_batches(iceberg_table):
     with iceberg_table.transaction() as txn:
         _sync_partition_spec(txn, ["val"])
-        assert not uses_native_sink(txn, pl.LazyFrame({"id": [1]}), NATIVE_SINK)
+        assert not uses_native_sink(txn, pl.LazyFrame({"id": [1]}), {})
         _append_in_single_snapshot(
-            txn, iceberg_table.io, pl.LazyFrame({"id": [1], "val": ["a"]}), NATIVE_SINK
+            txn, iceberg_table.io, pl.LazyFrame({"id": [1], "val": ["a"]}), {}
         )
 
     assert rows_of(iceberg_table) == [(1, "a")]

@@ -64,8 +64,10 @@ def _delete_current_data_files(
 def uses_native_sink(
     transaction: Transaction, data: pl.DataFrame | pl.LazyFrame, model_config: dict
 ) -> bool:
+    """Partitioned tables are written in batches: the memory of Polars' partitioned
+    sink grows with the data. So are models that set a `batch_size`."""
     return (
-        model_config.get("write_options", {}).get("native_sink", False)
+        "batch_size" not in model_config.get("write_options", {})
         and isinstance(data, pl.LazyFrame)
         and model_config.get("write_mode", "lazy") == "lazy"
         and transaction.table_metadata.spec().is_unpartitioned()
@@ -78,6 +80,7 @@ def native_sink_data_files(
     data: pl.LazyFrame,
     write_uuid: Any,
     counter: itertools.count,
+    storage_options: dict[str, str] | None,
 ) -> Iterator[DataFile]:
     """Write `data` to an unpartitioned table with Polars' Parquet sink, which streams
     it to storage instead of collecting batches. The files are not committed."""
@@ -88,8 +91,7 @@ def native_sink_data_files(
     )
     from pyiceberg.table import TableProperties
     from pyiceberg.table.locations import load_location_provider
-
-    from dbt.adapters.polars.catalogs.icebergCatalog import _storage_options
+    from pyiceberg.utils.config import Config
 
     metadata = transaction.table_metadata
     properties = metadata.properties
@@ -98,6 +100,9 @@ def native_sink_data_files(
     _check_pyarrow_schema_compatible(
         metadata.schema(),
         data_schema.to_arrow(),
+        downcast_ns_timestamp_to_us=bool(
+            Config().get_bool("downcast-ns-timestamp-to-us-on-write")
+        ),
         format_version=metadata.format_version,
     )
     # Unlike pyiceberg, the sink doesn't add missing columns or promote types
@@ -144,7 +149,7 @@ def native_sink_data_files(
         arrow_schema=arrow_schema,
         maintain_order=False,
         mkdir=True,
-        storage_options=_storage_options(transaction._table),
+        storage_options=storage_options,
         engine="streaming",
         sinked_paths_callback=lambda sinked: written.extend(sinked.paths),
     )
@@ -162,13 +167,19 @@ def _write_data_files(
     data: pl.DataFrame | pl.LazyFrame,
     model_config: dict,
     counter: itertools.count | None = None,
+    storage_options: dict[str, str] | None = None,
 ) -> None:
     from pyiceberg.io.pyarrow import _dataframe_to_data_files
 
     counter = counter or itertools.count(0)
     if uses_native_sink(transaction, data, model_config):
         for data_file in native_sink_data_files(
-            transaction, io, data.lazy(), snapshot_writer.commit_uuid, counter
+            transaction,
+            io,
+            data.lazy(),
+            snapshot_writer.commit_uuid,
+            counter,
+            storage_options,
         ):
             snapshot_writer.append_data_file(data_file)
         return
@@ -190,12 +201,20 @@ def _append_in_single_snapshot(
     io: FileIO,
     data: pl.DataFrame | pl.LazyFrame,
     model_config: dict,
+    storage_options: dict[str, str] | None = None,
 ) -> None:
     """One snapshot for the whole write: transaction.append per batch would stage one
     snapshot per batch, and some catalogs (Databricks Unity) reject commits
     containing multiple snapshots."""
     with transaction.update_snapshot().fast_append() as snapshot_writer:
-        _write_data_files(snapshot_writer, transaction, io, data, model_config)
+        _write_data_files(
+            snapshot_writer,
+            transaction,
+            io,
+            data,
+            model_config,
+            storage_options=storage_options,
+        )
 
 
 def snapshot_files(
@@ -225,12 +244,20 @@ def _replace_in_single_snapshot(
     io: FileIO,
     data: pl.DataFrame | pl.LazyFrame,
     model_config: dict,
+    storage_options: dict[str, str] | None = None,
 ) -> None:
     """Like _append_in_single_snapshot, but the same snapshot also deletes all
     current data files, so the table contents are replaced atomically."""
     with transaction.update_snapshot().overwrite() as snapshot_writer:
         _delete_current_data_files(snapshot_writer, transaction, io)
-        _write_data_files(snapshot_writer, transaction, io, data, model_config)
+        _write_data_files(
+            snapshot_writer,
+            transaction,
+            io,
+            data,
+            model_config,
+            storage_options=storage_options,
+        )
 
 
 # Dtypes whose Polars ordering matches Iceberg's, so min/max bound every value.
@@ -425,6 +452,7 @@ def overwrite_window_and_append(
     end: datetime,
     data: pl.DataFrame | pl.LazyFrame,
     model_config: dict,
+    storage_options: dict[str, str] | None = None,
 ) -> None:
     """Replaces the rows whose `event_time` lies in `[start, end)` with `data`, in
     a single snapshot like overwrite_keys_and_append."""
@@ -449,7 +477,13 @@ def overwrite_window_and_append(
             counter,
         )
         _write_data_files(
-            snapshot_writer, transaction, io, data, model_config, counter=counter
+            snapshot_writer,
+            transaction,
+            io,
+            data,
+            model_config,
+            counter=counter,
+            storage_options=storage_options,
         )
 
 

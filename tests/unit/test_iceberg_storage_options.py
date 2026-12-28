@@ -24,5 +24,18 @@ def test_s3_endpoint_is_used_for_reads(endpoint, extra):
     }
 
 
+@pytest.mark.parametrize(
+    "name, value, expected",
+    [
+        ("s3.force-virtual-addressing", True, "aws_virtual_hosted_style_request"),
+        ("s3.force-virtual-addressing", "true", "aws_virtual_hosted_style_request"),
+        ("adls.account-key", "true", "account_key"),
+        ("gcs.oauth2.token", "true", "bearer_token"),
+    ],
+)
+def test_properties_polars_only_applies_to_reads_are_mapped(name, value, expected):
+    assert options(**{name: value}) == {expected: "true"}
+
+
 def test_no_endpoint_keeps_the_default():
     assert options(**{"s3.region": "eu-west-1"}) == {"aws_region": "eu-west-1"}

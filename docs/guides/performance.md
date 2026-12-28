@@ -240,27 +240,28 @@ The models compute one after another, while they register their tables at the sa
 Keep `compute_threads: 1`, but increase `threads` on catalogs where metadata operations account for a large portion of the execution time.
 :::
 
-## Writing Iceberg tables in batches
+## Writing Iceberg tables
 
-dbt-polars writes Iceberg tables in batches of rows. Polars computes one batch at a time, and dbt-polars writes it as data files, so only one batch is in memory at a time. Set the size of a batch, in rows, with `batch_size` in the `write_options` of a model:
+dbt-polars never needs the full result of a lazy model in memory to write it to an Iceberg table. How it writes the result depends on the table:
+
+| | Written with | Memory |
+|---|---|---|
+| Unpartitioned table | Polars' Parquet sink | Streams the result to storage while it is computed |
+| Partitioned table | Batches | One batch at a time |
+
+This applies to table models and to the append and microbatch incremental strategies. The merge and delete+insert strategies hold the new rows of the model in memory, and so does a Python model that returns a DataFrame.
+
+Polars' sink follows the `write.target-file-size-bytes` property of the table for the size of the data files.
+
+### Setting the batch size
+
+Set the size of a batch, in rows, with `batch_size` in the `write_options` of a model:
 
 ```sql
-{{ config(materialized="table", write_options={"batch_size": 1000000}) }}
+{{ config(materialized="table", partition_by=["country"], write_options={"batch_size": 1000000}) }}
 ```
 
-The default is 50,000,000 rows. A smaller batch size lowers the memory use of a model, but writes more and smaller data files. Batches only apply to lazy results. A Python model that returns a DataFrame already holds all its data in memory.
-
-### Writing with Polars' native sink
-
-Set `native_sink` to write an unpartitioned table with Polars' own streaming Parquet sink instead of in batches. It streams the result to storage while it is computed, which uses less memory and is usually faster:
-
-```sql
-{{ config(materialized="table", write_options={"native_sink": true}) }}
-```
-
-It applies to table models and to the append and microbatch incremental strategies. Partitioned tables, the merge and delete+insert strategies, and Python models that return a DataFrame are written as before. The size of the files follows the `write.target-file-size-bytes` property of the table, and `batch_size` is not used.
-
-The Polars functions it relies on are marked as unstable, so a new Polars version can break it.
+The default is 50,000,000 rows. A smaller batch size lowers the memory use of a model, but writes more and smaller data files. A model that sets a `batch_size` is always written in batches, also if its table is not partitioned.
 
 ## Merging into Delta tables
 
