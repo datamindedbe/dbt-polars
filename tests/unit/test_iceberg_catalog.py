@@ -75,6 +75,30 @@ class TestIcebergCatalog(CatalogTests):
 
         assert self.commits(catalog, relation) == commits
 
+    def test_writes_use_the_storage_options_of_the_catalog(self, catalog, monkeypatch):
+        used = []
+
+        def sink(self, *_, storage_options, **__):
+            used.append(storage_options)
+
+        monkeypatch.setattr(pl.LazyFrame, "sink_parquet", sink)
+        # Fabric's catalog, among others, has its own
+        monkeypatch.setattr(catalog, "storage_options", lambda tbl: {"token": "t"})
+        relation = PolarsRelation.create(schema="docs", identifier="events")
+        data = pl.LazyFrame({"at": [datetime(2026, 1, 1)]})
+
+        for atomic_create in (False, True):
+            catalog.atomic_create = atomic_create
+            catalog.write_relation(relation, data, [])
+            catalog.write_relation(relation, data, [])
+            catalog.append_relation(relation, data)
+            catalog.replace_window_relation(
+                relation, data, "at", datetime(2026, 1, 1), datetime(2026, 1, 2)
+            )
+            catalog.drop_relation(relation)
+
+        assert used == [{"token": "t"}] * 8
+
     def test_delete_insert_commits_once(self, catalog):
         relation = self.written_relation(catalog)
         commits = self.commits(catalog, relation)

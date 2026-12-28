@@ -3,7 +3,9 @@ from types import SimpleNamespace
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
+from dbt.adapters.polars.catalogs import iceberg_write_utils
 from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     _append_in_single_snapshot,
     _delete_current_data_files,
@@ -14,6 +16,7 @@ from dbt.adapters.polars.catalogs.iceberg_write_utils import (
     key_prune_filter,
     overwrite_keys_and_append,
     overwrite_window_and_append,
+    uses_native_sink,
 )
 
 # ---------------------------------------------------------------------------
@@ -187,6 +190,150 @@ def test_replace_on_empty_table_writes_rows(iceberg_table):
 
     result = iceberg_table.scan().to_arrow()
     assert result.num_rows == 1
+
+
+# ---------------------------------------------------------------------------
+# native_sink
+# ---------------------------------------------------------------------------
+
+BATCHES = {"write_options": {"batch_size": 1000}}
+
+
+@pytest.fixture
+def no_batches(monkeypatch):
+    def fail(*_):
+        raise AssertionError("written in batches")
+
+    monkeypatch.setattr(iceberg_write_utils, "_iter_arrow_batches", fail)
+
+
+def append_with_native_sink(tbl, data: pl.LazyFrame) -> None:
+    with tbl.transaction() as txn:
+        _append_in_single_snapshot(txn, tbl.io, data, {})
+
+
+def rows_of(tbl) -> list[tuple]:
+    return pl.DataFrame(tbl.scan().to_arrow()).sort("id").rows()
+
+
+def test_native_sink_appends_and_replaces_in_one_snapshot(iceberg_table, no_batches):
+    append_with_native_sink(iceberg_table, pl.LazyFrame({"id": [1], "val": ["a"]}))
+    append_with_native_sink(iceberg_table, pl.LazyFrame({"id": [2], "val": ["b"]}))
+    assert rows_of(iceberg_table) == [(1, "a"), (2, "b")]
+
+    with iceberg_table.transaction() as txn:
+        _replace_in_single_snapshot(
+            txn, iceberg_table.io, pl.LazyFrame({"id": [3], "val": ["c"]}), {}
+        )
+    assert rows_of(iceberg_table) == [(3, "c")]
+    assert len(iceberg_table.snapshots()) == 3
+
+
+def test_native_sink_fits_the_columns_to_the_table(iceberg_table, no_batches):
+    # Other column order, a narrower type and a missing column
+    reordered = pl.LazyFrame(
+        {"val": ["a"], "id": [1]}, schema={"val": pl.String, "id": pl.Int32}
+    )
+    append_with_native_sink(iceberg_table, reordered)
+    append_with_native_sink(iceberg_table, pl.LazyFrame({"id": [2]}))
+
+    assert rows_of(iceberg_table) == [(1, "a"), (2, None)]
+
+
+@pytest.mark.parametrize(
+    "data", [{"id": [1], "val": ["a"], "extra": [1]}, {"id": ["1"], "val": ["a"]}]
+)
+def test_native_sink_rejects_columns_that_do_not_fit(iceberg_table, data):
+    with pytest.raises(ValueError):
+        append_with_native_sink(iceberg_table, pl.LazyFrame(data))
+
+    assert rows_of(iceberg_table) == []
+
+
+def test_native_sink_writes_no_file_without_rows(iceberg_table, tmp_path, no_batches):
+    append_with_native_sink(iceberg_table, pl.LazyFrame({"id": [1]}).filter(False))
+
+    assert list(iceberg_table.scan().plan_files()) == []
+    assert list(tmp_path.rglob("*.parquet")) == []
+
+
+def test_native_sink_follows_the_table_properties(iceberg_table, tmp_path, no_batches):
+    import pyarrow.parquet as pq
+
+    with iceberg_table.transaction() as txn:
+        txn.set_properties(
+            {
+                "write.target-file-size-bytes": "100000",
+                "write.parquet.compression-codec": "snappy",
+                "write.data.path": f"file://{tmp_path}/elsewhere",
+            }
+        )
+    pl.DataFrame({"id": range(1_000_000)}).write_parquet(tmp_path / "source.pq")
+    append_with_native_sink(iceberg_table, pl.scan_parquet(tmp_path / "source.pq"))
+
+    # Every row is still there: no two files were written under one name
+    assert [row[0] for row in rows_of(iceberg_table)] == list(range(1_000_000))
+    paths = [task.file.file_path for task in iceberg_table.scan().plan_files()]
+    assert len(set(paths)) == len(paths) > 1
+    assert all(path.startswith(f"file://{tmp_path}/elsewhere/") for path in paths)
+    footer = pq.read_metadata(paths[0].removeprefix("file://"))
+    assert footer.row_group(0).column(0).compression == "SNAPPY"
+
+
+def test_a_batch_size_writes_in_batches(iceberg_table):
+    data = pl.LazyFrame({"id": [1], "val": ["a"]})
+    with iceberg_table.transaction() as txn:
+        assert uses_native_sink(txn, data, {})
+        assert not uses_native_sink(txn, data, BATCHES)
+        _append_in_single_snapshot(txn, iceberg_table.io, data, BATCHES)
+
+    assert rows_of(iceberg_table) == [(1, "a")]
+
+
+def test_native_sink_writes_the_same_as_the_batches(iceberg_table, monkeypatch):
+    monkeypatch.setenv("PYICEBERG_DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE", "true")
+    moment = datetime(2024, 1, 1, 12, 30, 15, 123456)
+    data = pl.DataFrame(
+        {
+            "id": pl.Series([1, 2], dtype=pl.Int8),
+            "float": pl.Series([1.5, float("nan")], dtype=pl.Float32),
+            "bool": [True, None],
+            "decimal": pl.Series(["1.25", None]).cast(pl.Decimal(10, 2)),
+            "date": [moment.date(), None],
+            "ms": pl.Series([moment, None], dtype=pl.Datetime("ms")),
+            "ns": pl.Series([moment, None], dtype=pl.Datetime("ns")),
+            "utc": pl.Series([moment, None], dtype=pl.Datetime("us", "UTC")),
+            "binary": [b"a", None],
+            "category": pl.Series(["a", None], dtype=pl.Categorical),
+            "enum": pl.Series(["b", None], dtype=pl.Enum(["b", "a"])),
+            "array": pl.Series([[1, 2], None], dtype=pl.Array(pl.Int64, 2)),
+            "nested": [[{"a": 1, "b": ["x", None]}], []],
+        }
+    )
+    with iceberg_table.transaction() as txn:
+        _sync_schema(txn, iceberg_table.schema(), data.to_arrow().schema)
+
+    written = []
+    for model_config in ({}, BATCHES):
+        with iceberg_table.transaction() as txn:
+            _replace_in_single_snapshot(
+                txn, iceberg_table.io, data.lazy(), model_config
+            )
+        written.append(pl.scan_iceberg(iceberg_table).sort("id").collect())
+
+    assert_frame_equal(*written)
+    assert written[0]["nested"].to_list() == data["nested"].to_list()
+
+
+def test_native_sink_leaves_partitioned_tables_to_the_batches(iceberg_table):
+    with iceberg_table.transaction() as txn:
+        _sync_partition_spec(txn, ["val"])
+        assert not uses_native_sink(txn, pl.LazyFrame({"id": [1]}), {})
+        _append_in_single_snapshot(
+            txn, iceberg_table.io, pl.LazyFrame({"id": [1], "val": ["a"]}), {}
+        )
+
+    assert rows_of(iceberg_table) == [(1, "a")]
 
 
 # ---------------------------------------------------------------------------

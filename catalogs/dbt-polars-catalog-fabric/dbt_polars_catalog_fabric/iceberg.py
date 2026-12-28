@@ -3,7 +3,6 @@
 Imports pyiceberg, so only import this module once an Iceberg table is used.
 """
 
-import polars as pl
 from azure.identity.aio import DefaultAzureCredential as AsyncDefaultAzureCredential
 from dbt.adapters.polars.catalogs import (
     IcebergCatalog,
@@ -11,6 +10,7 @@ from dbt.adapters.polars.catalogs import (
     PolarsRelation,
 )
 from pyiceberg.catalog.rest.auth import AuthManager
+from pyiceberg.table import Table
 
 from dbt_polars_catalog_fabric.config import FabricCatalogConfig
 from dbt_polars_catalog_fabric.onelake import (
@@ -65,8 +65,5 @@ class FabricIcebergCatalog(IcebergCatalog):
         # OneLake's Iceberg catalog can't create namespaces; schemas are directories
         self.onelake.create_schema(relation)
 
-    def get_relation(self, relation: PolarsRelation) -> pl.LazyFrame:
-        return pl.scan_iceberg(
-            self._load_table(self._id(relation)),
-            storage_options=self.onelake.storage_options(),
-        )
+    def storage_options(self, tbl: Table) -> dict[str, str]:
+        return self.onelake.storage_options()

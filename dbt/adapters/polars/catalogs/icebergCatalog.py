@@ -86,7 +86,9 @@ def _cast_unsigned_to_signed(
 # TODO: map all variables names from https://py.iceberg.apache.org/configuration/#loading-a-custom-location-provider
 _ICEBERG_TO_POLARS_STORAGE_OPTIONS: dict[str, str] = {
     "adls.account-name": "account_name",
+    "adls.account-key": "account_key",
     "adls.sas-token": "sas_token",
+    "adls.token": "bearer_token",
     "adls.client-id": "client_id",
     "adls.client-secret": "client_secret",
     "adls.tenant-id": "tenant_id",
@@ -95,6 +97,9 @@ _ICEBERG_TO_POLARS_STORAGE_OPTIONS: dict[str, str] = {
     "s3.session-token": "aws_session_token",
     "s3.region": "aws_region",
     "s3.endpoint": "aws_endpoint_url",
+    "s3.force-virtual-addressing": "aws_virtual_hosted_style_request",
+    "s3.proxy-uri": "proxy_url",
+    "gcs.oauth2.token": "bearer_token",
 }
 
 # Matches adls.sas-token.<account>.dfs.core.windows.net (not the -expires-at-ms variant)
@@ -134,7 +139,9 @@ _SPECIAL_EXTRACTORS = [
 def _storage_options(tbl: Table) -> dict[str, str] | None:
     io_props = tbl.io.properties
     opts = {
-        polars_key: io_props[iceberg_key]
+        polars_key: str(io_props[iceberg_key]).lower()
+        if isinstance(io_props[iceberg_key], bool)
+        else io_props[iceberg_key]
         for iceberg_key, polars_key in _ICEBERG_TO_POLARS_STORAGE_OPTIONS.items()
         if iceberg_key in io_props
     }
@@ -151,10 +158,6 @@ def _credentials_expire_soon(tbl: Table) -> bool:
         for key, value in tbl.io.properties.items()
         if key.startswith(CREDENTIAL_EXPIRY_PREFIXES)
     )
-
-
-def _scan_iceberg(tbl: Table) -> pl.LazyFrame:
-    return pl.scan_iceberg(tbl, storage_options=_storage_options(tbl))
 
 
 def _apply_partial_update(
@@ -398,7 +401,12 @@ class IcebergCatalog(BaseCatalog):
         return self._catalog.table_exists(identifier)
 
     def get_relation(self, relation: PolarsRelation) -> pl.LazyFrame:
-        return _scan_iceberg(self._load_table(self._id(relation)))
+        tbl = self._load_table(self._id(relation))
+        return pl.scan_iceberg(tbl, storage_options=self.storage_options(tbl))
+
+    def storage_options(self, tbl: Table) -> dict[str, str] | None:
+        """The options Polars reads and writes the data files of `tbl` with."""
+        return _storage_options(tbl)
 
     def drop_relation(self, relation: PolarsRelation) -> None:
         logger.debug(
@@ -449,7 +457,13 @@ class IcebergCatalog(BaseCatalog):
                 with tbl.transaction() as transaction:
                     _sync_schema(transaction, tbl.schema(), arrow_schema)
                     _sync_partition_spec(transaction, partition_by)
-                    _replace_in_single_snapshot(transaction, tbl.io, data, model_config)
+                    _replace_in_single_snapshot(
+                        transaction,
+                        tbl.io,
+                        data,
+                        model_config,
+                        self.storage_options(tbl),
+                    )
 
             self._commit(target_id, replace, data)
         elif self.atomic_create:
@@ -461,7 +475,13 @@ class IcebergCatalog(BaseCatalog):
             def create_with_data(tbl: Table) -> None:
                 with create:
                     _sync_partition_spec(create, partition_by)
-                    _append_in_single_snapshot(create, tbl.io, data, model_config)
+                    _append_in_single_snapshot(
+                        create,
+                        tbl.io,
+                        data,
+                        model_config,
+                        self.storage_options(tbl),
+                    )
 
             self._commit(target_id, create_with_data, data)
             self._invalidate_table_cache(target_id)
@@ -477,7 +497,13 @@ class IcebergCatalog(BaseCatalog):
             def append(tbl: Table) -> None:
                 with tbl.transaction() as transaction:
                     _sync_partition_spec(transaction, partition_by)
-                    _append_in_single_snapshot(transaction, tbl.io, data, model_config)
+                    _append_in_single_snapshot(
+                        transaction,
+                        tbl.io,
+                        data,
+                        model_config,
+                        self.storage_options(tbl),
+                    )
 
             self._commit(target_id, append, data)
 
@@ -635,7 +661,13 @@ class IcebergCatalog(BaseCatalog):
                     )
                     with transaction.update_schema() as update:
                         update.union_by_name(arrow_schema)
-                _append_in_single_snapshot(transaction, tbl.io, data, model_config)
+                _append_in_single_snapshot(
+                    transaction,
+                    tbl.io,
+                    data,
+                    model_config,
+                    self.storage_options(tbl),
+                )
 
         self._commit(self._id(relation), append, data)
 
@@ -795,6 +827,7 @@ class IcebergCatalog(BaseCatalog):
                     end,
                     data,
                     model_config,
+                    self.storage_options(tbl),
                 )
 
         self._commit(self._id(relation), replace_window, data)
